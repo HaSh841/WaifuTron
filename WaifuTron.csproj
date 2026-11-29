@@ -14,4 +14,10 @@
     <Folder Include="RESOURCES\" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="RESOURCES\wife2.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
 </Project>
