@@ -14,18 +14,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="RESOURCES\BACKGROUNDS\wife3.jpg">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="RESOURCES\BACKGROUNDS\wife4.jpg">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="RESOURCES\BACKGROUNDS\wife5.jpg">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="RESOURCES\BACKGROUNDS\wife6.jpg">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
     <None Update="RESOURCES\wife2.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

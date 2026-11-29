@@ -1,19 +1,17 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace WaifuTron.HOME
 {
     // The whole home screen painted on one surface, back to front:
-    //   1. white background with a faint full-window picture that changes every few seconds
+    //   1. plain white background
     //   2. pink bars (colour taken from the character's hair)
     //   3. the character, drawn in front of the bars, fading in from the left (feather)
     //      so the bars appear to fade out as they go behind her
@@ -63,13 +61,6 @@ namespace WaifuTron.HOME
         private const float PopSize = 18f;
         private const int PopSteps = 8;
 
-        // ---- Background pictures ----
-        // Pictures are taken from RESOURCES\BACKGROUNDS (png / jpg / bmp / gif). One fills the
-        // whole window, faintly, and a new one fades in every few seconds.
-        private const float BackgroundOpacity = 0.25f;   // 0-1, lower = fainter (menu/character clearer)
-        private const int BackgroundIntervalMs = 3000;   // a new picture every 3 seconds
-        private const int BackgroundFadeMs = 900;        // how long the cross-fade takes
-
         // =============================================================
 
         private const int GlowMargin = 14;
@@ -112,26 +103,6 @@ namespace WaifuTron.HOME
         private int hoverIndex = -1;
         private PointF parallax;
 
-        // ---- background pictures ----
-        private sealed class BackgroundPic
-        {
-            public Bitmap Bmp = null!;
-            public long Born;
-            public long Died = -1;     // -1 = still showing
-        }
-
-        private readonly List<BackgroundPic> backgrounds = new List<BackgroundPic>();
-        private readonly string[] backgroundFiles;
-        private int backgroundIndex;
-        private bool generating;
-        private readonly Stopwatch clock = Stopwatch.StartNew();
-        private readonly System.Windows.Forms.Timer bgTimer =
-            new System.Windows.Forms.Timer { Interval = 400 };   // first one shows quickly
-        private readonly System.Windows.Forms.Timer fadeTimer =
-            new System.Windows.Forms.Timer { Interval = 30 };
-        private readonly ImageAttributes bgAttr = new ImageAttributes();
-        private readonly ColorMatrix bgMatrix = new ColorMatrix();
-
         // -1..1 on each axis, set by the ParallaxController
         [Browsable(false)]
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -147,7 +118,7 @@ namespace WaifuTron.HOME
             }
         }
 
-        public HomeScene(string characterPath, string backgroundFolder)
+        public HomeScene(string characterPath)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
@@ -170,16 +141,6 @@ namespace WaifuTron.HOME
                      : FallbackBarColor;
 
             popTimer.Tick += PopTimer_Tick;
-
-            backgroundFiles = FindBackgrounds(backgroundFolder);
-            bgTimer.Tick += BgTimer_Tick;
-            fadeTimer.Tick += FadeTimer_Tick;
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            bgTimer.Start();
         }
 
         public void AddItem(string text, Action callback)
@@ -201,175 +162,6 @@ namespace WaifuTron.HOME
                 int top = Math.Max(0, (int)BarTop(0) - 24);
                 int bottom = Math.Min(Height, (int)(BarTop(items.Count - 1) + BarHeight) + 24);
                 if (bottom > top) Invalidate(new Rectangle(0, top, Width, bottom - top));
-            }
-        }
-
-        // ------------------------------------------------------------------
-        // Full-window background pictures
-        // ------------------------------------------------------------------
-        private static string[] FindBackgrounds(string folder)
-        {
-            var list = new List<string>();
-            try
-            {
-                if (Directory.Exists(folder))
-                {
-                    foreach (string f in Directory.GetFiles(folder))
-                    {
-                        string ext = System.IO.Path.GetExtension(f).ToLowerInvariant();
-                        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".gif")
-                            list.Add(f);
-                    }
-                }
-            }
-            catch { /* unreadable folder: just no background */ }
-
-            // shuffle so the order is different every run
-            var rng = new Random();
-            for (int i = list.Count - 1; i > 0; i--)
-            {
-                int j = rng.Next(i + 1);
-                (list[i], list[j]) = (list[j], list[i]);
-            }
-            return list.ToArray();
-        }
-
-        private string? NextBackgroundFile()
-        {
-            if (backgroundFiles.Length == 0) return null;
-            string f = backgroundFiles[backgroundIndex % backgroundFiles.Length];
-            backgroundIndex++;
-            return f;
-        }
-
-        private void BgTimer_Tick(object? sender, EventArgs e)
-        {
-            // nothing to show, or only one picture and it is already up: stop checking
-            if (backgroundFiles.Length == 0 ||
-                (backgroundFiles.Length == 1 && backgrounds.Count > 0))
-            {
-                bgTimer.Stop();
-                return;
-            }
-            if (Width < 300 || Height < 200) return;   // window not laid out yet
-
-            bgTimer.Interval = BackgroundIntervalMs;
-            SpawnBackground();
-        }
-
-        // Prepares the next picture on a background thread (so the animation never hitches),
-        // then fades it in while the previous one fades out.
-        private async void SpawnBackground()
-        {
-            if (generating || IsDisposed) return;
-            string? file = NextBackgroundFile();
-            if (file == null) return;
-
-            generating = true;
-            try
-            {
-                int w = Width, h = Height;
-                Bitmap bmp = await Task.Run(() => BuildBackground(w, h, file));
-
-                if (IsDisposed) { bmp.Dispose(); return; }
-
-                long now = clock.ElapsedMilliseconds;
-                foreach (var old in backgrounds)
-                    if (old.Died < 0) old.Died = now;       // previous one starts fading out
-
-                backgrounds.Add(new BackgroundPic { Bmp = bmp, Born = now });
-                fadeTimer.Start();
-            }
-            catch
-            {
-                // a broken picture file shouldn't crash the app: skip it, try the next one
-            }
-            finally
-            {
-                generating = false;
-            }
-        }
-
-        // Scales the picture to cover the whole window and makes it faint. Runs on a worker thread.
-        private static Bitmap BuildBackground(int w, int h, string file)
-        {
-            using var src = Image.FromFile(file);
-            var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-            try
-            {
-                using var g = Graphics.FromImage(bmp);
-                g.Clear(Color.Transparent);
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-
-                // "cover": fill the window, crop whatever sticks out (centred)
-                float scale = Math.Max((float)w / src.Width, (float)h / src.Height);
-                float sw = w / scale, sh = h / scale;
-                float sx = (src.Width - sw) / 2f, sy = (src.Height - sh) / 2f;
-
-                using var attr = new ImageAttributes();
-                attr.SetColorMatrix(new ColorMatrix { Matrix33 = BackgroundOpacity });
-                g.DrawImage(src, new Rectangle(0, 0, w, h), sx, sy, sw, sh, GraphicsUnit.Pixel, attr);
-                return bmp;
-            }
-            catch
-            {
-                bmp.Dispose();
-                throw;
-            }
-        }
-
-        private float BackgroundAlpha(BackgroundPic b, long now)
-        {
-            float a = Smooth((now - b.Born) / (float)BackgroundFadeMs);
-            if (b.Died >= 0) a *= 1f - Smooth((now - b.Died) / (float)BackgroundFadeMs);
-            return a;
-        }
-
-        private void FadeTimer_Tick(object? sender, EventArgs e)
-        {
-            long now = clock.ElapsedMilliseconds;
-            Invalidate();
-
-            for (int i = backgrounds.Count - 1; i >= 0; i--)
-            {
-                BackgroundPic b = backgrounds[i];
-                if (b.Died >= 0 && now - b.Died >= BackgroundFadeMs)
-                {
-                    b.Bmp.Dispose();
-                    backgrounds.RemoveAt(i);
-                }
-            }
-
-            bool busy = false;
-            foreach (var b in backgrounds)
-                if (b.Died >= 0 || now - b.Born < BackgroundFadeMs) busy = true;
-            if (!busy) fadeTimer.Stop();
-        }
-
-        private void DrawBackgrounds(Graphics g)
-        {
-            if (backgrounds.Count == 0) return;
-
-            long now = clock.ElapsedMilliseconds;
-            g.InterpolationMode = InterpolationMode.Bilinear;
-            Rectangle dest = ClientRectangle;
-
-            foreach (var b in backgrounds)
-            {
-                float alpha = BackgroundAlpha(b, now);
-                if (alpha < 0.01f) continue;
-
-                if (alpha >= 0.995f)
-                {
-                    g.DrawImage(b.Bmp, dest);
-                }
-                else
-                {
-                    bgMatrix.Matrix33 = alpha;
-                    bgAttr.SetColorMatrix(bgMatrix);
-                    g.DrawImage(b.Bmp, dest, 0, 0, b.Bmp.Width, b.Bmp.Height,
-                        GraphicsUnit.Pixel, bgAttr);
-                }
             }
         }
 
@@ -515,7 +307,6 @@ namespace WaifuTron.HOME
             g.Clear(BackColor);
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            DrawBackgrounds(g);
             for (int i = 0; i < items.Count; i++) DrawBar(g, i);
             DrawCharacter(g);
             for (int i = 0; i < items.Count; i++) DrawText(g, i);
@@ -763,10 +554,6 @@ namespace WaifuTron.HOME
             if (disposing)
             {
                 popTimer.Dispose();
-                bgTimer.Dispose();
-                fadeTimer.Dispose();
-                bgAttr.Dispose();
-                foreach (var b in backgrounds) b.Bmp.Dispose();
                 image?.Dispose();
                 cache?.Dispose();
                 wrap.Dispose();
