@@ -1,6 +1,8 @@
 ﻿using System;
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Windows.Forms;
 
@@ -8,10 +10,13 @@ namespace WaifuTron.HOME
 {
     // Landscape-oriented home screen (16:9), white background, character on the right side.
     // Three text-only menu items stacked tightly in the center.
+    // Parallax.cs drives a smooth mouse-parallax effect on the character and the menu.
     public class HomeForm : Form
     {
         // Name of your character image inside the RESOURCES folder
         private const string CharacterFile = "wife2.png";
+
+        private ParallaxController? parallax;
 
         public HomeForm()
         {
@@ -62,6 +67,32 @@ namespace WaifuTron.HOME
             var exitItem = new TextButton("Exit");
             exitItem.SetAction(Close);
             layout.Controls.Add(exitItem, 0, 3);
+
+            // ---- Parallax (see Parallax.cs) ----
+            var menuItems = new[] { startItem, menuItem, exitItem };
+            parallax = new ParallaxController(this);
+
+            // Character slides gently the opposite way of the mouse (far layer)
+            parallax.AddLayer(o => character.Parallax = o, 1f);
+
+            // Menu text drifts a few pixels with the mouse (near layer)
+            parallax.AddLayer(o =>
+            {
+                foreach (var item in menuItems)
+                    item.ParallaxOffset = new PointF(o.X * MenuParallaxX, o.Y * MenuParallaxY);
+            }, 1f);
+
+            parallax.Start();
+        }
+
+        // How many pixels the menu text can drift at the edges of the window
+        private const float MenuParallaxX = 6f;
+        private const float MenuParallaxY = 4f;
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            parallax?.Dispose();
+            base.OnFormClosed(e);
         }
 
         private void StartAction()
@@ -79,6 +110,8 @@ namespace WaifuTron.HOME
         }
 
         // Shows only the top part of an image (head to waist), zoomed to fill the panel.
+        // The picture is pre-scaled once (cache) and then simply panned for the parallax,
+        // which keeps the movement smooth.
         private class CharacterView : Control
         {
             // How much of the image height to show, measured from the top.
@@ -95,13 +128,35 @@ namespace WaifuTron.HOME
             // Bigger = softer/longer fade, 0 = hard cut like before.
             private const float FeatherWidth = 160f;
 
+            // How far the picture can slide with the mouse, as a fraction of the panel size.
+            // 0.05 = up to 5% each way. Bigger = stronger parallax (and a bit more zoom).
+            private const float ParallaxRange = 0.05f;
+
             private readonly Image? image;
+            private readonly ImageAttributes wrap = new ImageAttributes();
+            private Bitmap? cache;
+            private PointF parallax;
+
+            // -1..1 on each axis, set by the ParallaxController
+            [Browsable(false)]
+            [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+            public PointF Parallax
+            {
+                get => parallax;
+                set
+                {
+                    if (value == parallax) return;
+                    parallax = value;
+                    Invalidate();
+                }
+            }
 
             public CharacterView(string path)
             {
                 SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer |
                          ControlStyles.ResizeRedraw, true);
                 BackColor = Color.White;
+                wrap.SetWrapMode(WrapMode.TileFlipXY);   // avoids thin edge lines when panning
 
                 if (File.Exists(path))
                 {
@@ -109,6 +164,48 @@ namespace WaifuTron.HOME
                     using var temp = Image.FromFile(path);
                     image = new Bitmap(temp);
                 }
+            }
+
+            // Builds the pre-scaled picture, slightly bigger than the panel so there is
+            // spare room to slide around without showing any empty edge.
+            private void EnsureCache()
+            {
+                if (image == null || Width <= 0 || Height <= 0) return;
+
+                int cw = (int)Math.Ceiling(Width * (1 + 2 * ParallaxRange));
+                int ch = (int)Math.Ceiling(Height * (1 + 2 * ParallaxRange));
+                if (cache != null && cache.Width == cw && cache.Height == ch) return;
+
+                cache?.Dispose();
+
+                // Crop the top part of the image so it matches the panel's shape
+                float srcH = image.Height * VisibleHeightFraction;
+                float srcW = srcH * Width / Height;
+                if (srcW > image.Width)           // image too narrow: fit width instead
+                {
+                    srcW = image.Width;
+                    srcH = srcW * Height / Width;
+                }
+
+                float srcX = (image.Width - srcW) / 2f + image.Width * OffsetX;
+                float srcY = image.Height * OffsetY;
+                srcX = Math.Max(0, Math.Min(srcX, image.Width - srcW));
+                srcY = Math.Max(0, Math.Min(srcY, image.Height - srcH));
+
+                cache = new Bitmap(cw, ch, PixelFormat.Format32bppPArgb);
+                using var cg = Graphics.FromImage(cache);
+                cg.Clear(BackColor);
+                cg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                cg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                cg.DrawImage(image, new Rectangle(0, 0, cw, ch),
+                    srcX, srcY, srcW, srcH, GraphicsUnit.Pixel, wrap);
+            }
+
+            protected override void OnSizeChanged(EventArgs e)
+            {
+                cache?.Dispose();
+                cache = null;
+                base.OnSizeChanged(e);
             }
 
             protected override void OnPaint(PaintEventArgs e)
@@ -125,24 +222,20 @@ namespace WaifuTron.HOME
                 }
                 if (Width <= 0 || Height <= 0) return;
 
-                // Crop the top part of the image so it matches the panel's shape
-                float srcH = image.Height * VisibleHeightFraction;
-                float srcW = srcH * Width / Height;
-                if (srcW > image.Width)           // image too narrow: fit width instead
-                {
-                    srcW = image.Width;
-                    srcH = srcW * Height / Width;
-                }
+                EnsureCache();
+                if (cache == null) return;
 
-                float srcX = (image.Width - srcW) / 2f + image.Width * OffsetX;
-                float srcY = image.Height * OffsetY;
-                srcX = Math.Max(0, Math.Min(srcX, image.Width - srcW));
-                srcY = Math.Max(0, Math.Min(srcY, image.Height - srcH));
+                // Where the visible window sits inside the slightly larger cached picture.
+                // Mouse right -> window moves right -> picture appears to move left.
+                float padX = Width * ParallaxRange;
+                float padY = Height * ParallaxRange;
+                float vx = padX * (1 + Math.Max(-1f, Math.Min(1f, parallax.X)));
+                float vy = padY * (1 + Math.Max(-1f, Math.Min(1f, parallax.Y)));
 
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.DrawImage(image, ClientRectangle,
-                    new RectangleF(srcX, srcY, srcW, srcH), GraphicsUnit.Pixel);
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.DrawImage(cache, ClientRectangle, vx, vy, Width, Height,
+                    GraphicsUnit.Pixel, wrap);
 
                 DrawFeather(g);
             }
@@ -176,7 +269,12 @@ namespace WaifuTron.HOME
 
             protected override void Dispose(bool disposing)
             {
-                if (disposing) image?.Dispose();
+                if (disposing)
+                {
+                    image?.Dispose();
+                    cache?.Dispose();
+                    wrap.Dispose();
+                }
                 base.Dispose(disposing);
             }
         }
@@ -185,6 +283,7 @@ namespace WaifuTron.HOME
         //  - black Times New Roman text, no border, no background
         //  - hover = soft black glow around the letters (no box behind the text)
         //  - click makes the text grow ("pop") then shrink, then runs the action
+        //  - ParallaxOffset lets the text drift a few pixels with the mouse
         private class TextButton : Control
         {
             private const float BaseSize = 12f;
@@ -201,6 +300,22 @@ namespace WaifuTron.HOME
             private int step;
             private bool growing;
             private bool hovering;
+            private PointF parallaxOffset;
+
+            // Pixel offset of the text inside the control (set by the ParallaxController)
+            [Browsable(false)]
+            [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+            public PointF ParallaxOffset
+            {
+                get => parallaxOffset;
+                set
+                {
+                    if (value == parallaxOffset) return;
+                    parallaxOffset = value;
+                    UpdateHover(PointToClient(Cursor.Position));   // keep hover correct while drifting
+                    Invalidate();
+                }
+            }
 
             public TextButton(string text)
             {
@@ -222,13 +337,13 @@ namespace WaifuTron.HOME
 
             public void SetAction(Action action) => onFinished = action;
 
-            // Rectangle that the text occupies (used for drawing + hit testing)
+            // Rectangle that the text occupies (used for hit testing)
             private Rectangle GetTextRect()
             {
                 Size s = TextRenderer.MeasureText(Text, Font, Size.Empty, Flags);
                 return new Rectangle(
-                    (Width - s.Width) / 2,
-                    (Height - s.Height) / 2,
+                    (int)Math.Round((Width - s.Width) / 2f + parallaxOffset.X),
+                    (int)Math.Round((Height - s.Height) / 2f + parallaxOffset.Y),
                     s.Width, s.Height);
             }
 
@@ -238,6 +353,7 @@ namespace WaifuTron.HOME
                 g.Clear(BackColor);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.TranslateTransform(parallaxOffset.X, parallaxOffset.Y);
 
                 // Build the text as a vector outline so we can glow it
                 float emSize = Font.SizeInPoints * g.DpiY / 72f;
