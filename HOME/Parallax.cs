@@ -6,7 +6,17 @@ using System.Windows.Forms;
 
 namespace WaifuTron.HOME
 {
-   
+    // Smooth mouse-parallax driver.
+    //
+    // It watches where the mouse is inside a host control (usually the form) and turns that
+    // into a value from -1 to 1 on each axis (0,0 = mouse in the middle). That value is
+    // eased toward the mouse every frame, so layers glide instead of jumping.
+    //
+    // Usage:
+    //   var parallax = new ParallaxController(this);
+    //   parallax.AddLayer(o => someControl.Parallax = o, 1f);   // o.X / o.Y are -1..1
+    //   parallax.Start();
+    //   ... parallax.Dispose();  when the form closes
     public sealed class ParallaxController : IDisposable
     {
         private sealed class Layer
@@ -20,7 +30,7 @@ namespace WaifuTron.HOME
         private readonly Stopwatch clock = new Stopwatch();
         private readonly List<Layer> layers = new List<Layer>();
 
-        private PointF current;       
+        private PointF current;       // smoothed value that layers actually receive
         private PointF target;        // where the mouse currently is (-1..1)
         private PointF lastApplied = new PointF(float.NaN, float.NaN);
         private double lastTime;

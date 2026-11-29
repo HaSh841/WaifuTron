@@ -1,0 +1,566 @@
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace WaifuTron.HOME
+{
+    // The whole home screen painted on one surface, back to front:
+    //   1. white background
+    //   2. pink bars (colour taken from the character's hair)
+    //   3. the character, drawn in front of the bars, fading in from the left (feather)
+    //      so the bars appear to fade out as they go behind her
+    //   4. the menu text sitting on the bars
+    // Everything reacts to the mouse through ParallaxController (see Parallax.cs).
+    //
+    // Performance: the character's feather is baked into her picture once, the text outlines
+    // and hover glow are cached, and only the parts of the window that move get repainted.
+    internal sealed class HomeScene : Control
+    {
+        // ================== SETTINGS YOU CAN TWEAK ==================
+
+        // ---- Character ----
+        private const int CharacterWidth = 400;          // width of the character area on the right
+        private const float VisibleHeightFraction = 0.55f; // 0.55 = about head to waist
+        private const float OffsetX = 0.06f;             // nudge the crop left/right
+        private const float OffsetY = 0f;                // nudge the crop up/down
+        private const float FeatherWidth = 160f;         // soft fade on the character's left edge
+        private const float CharacterParallax = 0.05f;   // how far she slides (fraction of her size)
+
+        // ---- Bars ----
+        // Leave as Color.Empty to take the colour from the character's hair automatically.
+        // Or set your own, e.g. Color.FromArgb(244, 166, 178)
+        private static readonly Color ManualBarColor = Color.Empty;
+        private static readonly Color FallbackBarColor = Color.FromArgb(244, 168, 180);
+        private const int BarOpacity = 235;              // 0-255
+        private const int BarHeight = 32;
+        private const int BarGap = 14;                   // space between bars
+        // Vertical position of the bar stack: 0.5 = middle of the window, bigger = lower.
+        private const float BarsVerticalCenter = 0.74f;
+        // Where each bar starts, as a fraction of the window width (staggered like your mockup)
+        private static readonly float[] BarStart = { 0.15f, 0.23f, 0.30f };
+        // Where each bar ends, in pixels past the left edge of the character area.
+        // The bars run BEHIND the character, so the character's own feather hides/fades them.
+        // (Bars that end past the right edge of the window just run off the screen.)
+        private static readonly float[] BarEnd = { 300f, 460f, 520f };
+        private const float TextPadding = 28f;           // gap between bar start and its text
+
+        // ---- Parallax (pixels at the window edge) ----
+        private static readonly float[] BarParallaxX = { 10f, 14f, 18f };  // each bar moves a bit differently
+        private const float BarParallaxY = 5f;
+        private const float TextExtraParallax = 4f;      // text drifts slightly more than its bar
+
+        // ---- Text ----
+        private const string FontName = "Times New Roman";
+        private const float BaseSize = 12f;
+        private const float PopSize = 18f;
+        private const int PopSteps = 8;
+
+        // =============================================================
+
+        private const int GlowMargin = 14;
+
+        private sealed class Item
+        {
+            public string Text = "";
+            public Action? Callback;
+            public float FontSize = BaseSize;
+
+            // cached drawing data (rebuilt only when the font size or DPI changes)
+            public GraphicsPath? Path;
+            public RectangleF PathBounds;
+            public Bitmap? Glow;
+            public float BuiltSize = -1f;
+            public int BuiltDpi = -1;
+
+            public void Reset()
+            {
+                Path?.Dispose(); Path = null;
+                Glow?.Dispose(); Glow = null;
+                BuiltSize = -1f;
+            }
+        }
+
+        private readonly List<Item> items = new List<Item>();
+        private readonly FontFamily fontFamily = new FontFamily(FontName);
+
+        private readonly Image? image;
+        private readonly Color barColor;
+        private readonly ImageAttributes wrap = new ImageAttributes();
+        private Bitmap? cache;
+
+        private readonly System.Windows.Forms.Timer popTimer =
+            new System.Windows.Forms.Timer { Interval = 12 };
+        private int popIndex = -1;
+        private int popStep;
+        private bool popGrowing;
+
+        private int hoverIndex = -1;
+        private PointF parallax;
+
+        // -1..1 on each axis, set by the ParallaxController
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public PointF Parallax
+        {
+            get => parallax;
+            set
+            {
+                if (value == parallax) return;
+                parallax = value;
+                UpdateHover(PointToClient(Cursor.Position));   // keep hover correct while things drift
+                InvalidateAnimated();
+            }
+        }
+
+        public HomeScene(string characterPath)
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            DoubleBuffered = true;
+            BackColor = Color.White;
+            TabStop = false;
+
+            wrap.SetWrapMode(WrapMode.TileFlipXY);          // avoids thin edge lines when panning
+
+            if (File.Exists(characterPath))
+            {
+                // copy into memory so the file isn't locked while the app runs
+                using var temp = Image.FromFile(characterPath);
+                image = new Bitmap(temp);
+            }
+
+            barColor = !ManualBarColor.IsEmpty ? ManualBarColor
+                     : image != null ? SampleHairColor(image)
+                     : FallbackBarColor;
+
+            popTimer.Tick += PopTimer_Tick;
+        }
+
+        public void AddItem(string text, Action callback)
+        {
+            items.Add(new Item { Text = text, Callback = callback });
+            Invalidate();
+        }
+
+        // Only repaint the parts of the window that can actually move
+        // (the character area and the horizontal band the bars live in).
+        private void InvalidateAnimated()
+        {
+            if (Width <= 0 || Height <= 0) return;
+
+            Invalidate(new Rectangle(Width - PanelWidth, 0, PanelWidth, Height));
+
+            if (items.Count > 0)
+            {
+                int top = Math.Max(0, (int)BarTop(0) - 24);
+                int bottom = Math.Min(Height, (int)(BarTop(items.Count - 1) + BarHeight) + 24);
+                if (bottom > top) Invalidate(new Rectangle(0, top, Width, bottom - top));
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Hair colour: average of the pink/red pixels in the top of the picture
+        // ------------------------------------------------------------------
+        private static Color SampleHairColor(Image img)
+        {
+            const int N = 96;
+            using var small = new Bitmap(N, N, PixelFormat.Format32bppArgb);
+            using (var sg = Graphics.FromImage(small))
+            {
+                sg.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                // only the top part (head + hair)
+                var src = new RectangleF(0, 0, img.Width, img.Height * VisibleHeightFraction);
+                sg.DrawImage(img, new RectangleF(0, 0, N, N), src, GraphicsUnit.Pixel);
+            }
+
+            long r = 0, g = 0, b = 0;
+            int count = 0;
+            for (int y = 0; y < N; y++)
+            {
+                for (int x = 0; x < N; x++)
+                {
+                    Color c = small.GetPixel(x, y);
+                    if (c.A < 200) continue;
+                    // "pinkish": red clearly above green and blue, and not too dark
+                    if (c.R > 170 && c.R - c.G > 30 && c.R - c.B > 10)
+                    {
+                        r += c.R; g += c.G; b += c.B;
+                        count++;
+                    }
+                }
+            }
+            if (count < 30) return FallbackBarColor;
+            return Color.FromArgb((int)(r / count), (int)(g / count), (int)(b / count));
+        }
+
+        // ------------------------------------------------------------------
+        // Geometry
+        // ------------------------------------------------------------------
+        private static float Param(float[] values, int i) => values[Math.Min(i, values.Length - 1)];
+        private static float Clamp1(float v) => Math.Max(-1f, Math.Min(1f, v));
+        private static float Smooth(float t)
+        {
+            t = Math.Max(0f, Math.Min(1f, t));
+            return t * t * (3f - 2f * t);
+        }
+
+        private int PanelWidth => Math.Min(CharacterWidth, Width);
+        private float PanelLeft => Width - PanelWidth;
+
+        private float BarTop(int i)
+        {
+            int n = Math.Max(1, items.Count);
+            float total = n * BarHeight + (n - 1) * BarGap;
+            float top = Height * BarsVerticalCenter - total / 2f;
+            top = Math.Min(top, Height - total - 30f);   // never run off the bottom of the window
+            return top + i * (BarHeight + BarGap);
+        }
+
+        private float BarLeft(int i) => Width * Param(BarStart, i);
+
+        private PointF BarOffset(int i) =>
+            new PointF(parallax.X * Param(BarParallaxX, i), parallax.Y * BarParallaxY);
+
+        // Top-left of the text box (text is vertically centred on its bar)
+        private PointF TextOrigin(int i)
+        {
+            PointF bo = BarOffset(i);
+            return new PointF(
+                BarLeft(i) + bo.X + TextPadding + parallax.X * TextExtraParallax,
+                BarTop(i) + bo.Y + parallax.Y * TextExtraParallax);
+        }
+
+        // Builds (once) the outline of the text at the current size
+        private void EnsureItem(Item item)
+        {
+            int dpi = DeviceDpi;
+            if (item.Path != null && item.BuiltSize == item.FontSize && item.BuiltDpi == dpi) return;
+
+            item.Reset();
+            float emSize = item.FontSize * dpi / 72f;
+
+            var path = new GraphicsPath();
+            using var format = new StringFormat(StringFormat.GenericTypographic)
+            {
+                Alignment = StringAlignment.Near,
+                LineAlignment = StringAlignment.Center
+            };
+            path.AddString(item.Text, fontFamily, (int)FontStyle.Regular, emSize,
+                new RectangleF(0, 0, 600f, BarHeight), format);
+
+            item.Path = path;
+            item.PathBounds = path.GetBounds();
+            item.BuiltSize = item.FontSize;
+            item.BuiltDpi = dpi;
+        }
+
+        // Builds (once) a small picture of the soft black glow around the text
+        private void EnsureGlow(Item item)
+        {
+            EnsureItem(item);
+            if (item.Glow != null || item.Path == null) return;
+
+            RectangleF b = item.PathBounds;
+            int w = (int)Math.Ceiling(b.Width) + 2 * GlowMargin;
+            int h = (int)Math.Ceiling(b.Height) + 2 * GlowMargin;
+
+            var bmp = new Bitmap(Math.Max(1, w), Math.Max(1, h), PixelFormat.Format32bppPArgb);
+            using (var gg = Graphics.FromImage(bmp))
+            {
+                gg.SmoothingMode = SmoothingMode.AntiAlias;
+                gg.TranslateTransform(GlowMargin - b.X, GlowMargin - b.Y);
+                // stacked, soft, wide strokes around the letters (widest first)
+                for (int k = 6; k >= 1; k--)
+                {
+                    using var pen = new Pen(Color.FromArgb(22, 0, 0, 0), k * 2)
+                    {
+                        LineJoin = LineJoin.Round
+                    };
+                    gg.DrawPath(pen, item.Path);
+                }
+            }
+            item.Glow = bmp;
+        }
+
+        private RectangleF GetTextRect(int i)
+        {
+            Item item = items[i];
+            EnsureItem(item);
+            PointF o = TextOrigin(i);
+            return new RectangleF(o.X + item.PathBounds.X, o.Y + item.PathBounds.Y,
+                                  item.PathBounds.Width, item.PathBounds.Height);
+        }
+
+        // ------------------------------------------------------------------
+        // Painting
+        // ------------------------------------------------------------------
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(BackColor);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            for (int i = 0; i < items.Count; i++) DrawBar(g, i);
+            DrawCharacter(g);
+            for (int i = 0; i < items.Count; i++) DrawText(g, i);
+        }
+
+        // Plain solid bar. It is drawn BEFORE the character, so she covers it where she is
+        // opaque and her feathered left edge is what makes the bar fade out.
+        private void DrawBar(Graphics g, int i)
+        {
+            PointF off = BarOffset(i);
+            float top = BarTop(i) + off.Y;
+            float x0 = BarLeft(i) + off.X;
+            float x1 = PanelLeft + Param(BarEnd, i) + off.X;
+            if (x1 - x0 < 2f) return;
+
+            using var brush = new SolidBrush(Color.FromArgb(BarOpacity, barColor));
+            g.FillRectangle(brush, x0, top, x1 - x0, BarHeight);
+        }
+
+        private void DrawText(Graphics g, int i)
+        {
+            Item item = items[i];
+            EnsureItem(item);
+            if (item.Path == null) return;
+
+            PointF o = TextOrigin(i);
+
+            if (i == hoverIndex)
+            {
+                EnsureGlow(item);
+                if (item.Glow != null)
+                {
+                    g.DrawImage(item.Glow, new RectangleF(
+                        o.X + item.PathBounds.X - GlowMargin,
+                        o.Y + item.PathBounds.Y - GlowMargin,
+                        item.Glow.Width, item.Glow.Height));
+                }
+            }
+
+            var state = g.Save();
+            g.TranslateTransform(o.X, o.Y);
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.FillPath(Brushes.Black, item.Path);
+            g.Restore(state);
+        }
+
+        // Builds the pre-scaled picture, slightly bigger than the character area so there is
+        // spare room to slide around without showing an empty edge. Transparent background,
+        // and the left-edge feather is baked into it, so each frame is just one fast draw.
+        private void EnsureCache()
+        {
+            int pw = PanelWidth, ph = Height;
+            if (image == null || pw <= 0 || ph <= 0) return;
+
+            int cw = (int)Math.Ceiling(pw * (1 + 2 * CharacterParallax));
+            int ch = (int)Math.Ceiling(ph * (1 + 2 * CharacterParallax));
+            if (cache != null && cache.Width == cw && cache.Height == ch) return;
+
+            cache?.Dispose();
+
+            // Crop the top part of the image so it matches the character area's shape
+            float srcH = image.Height * VisibleHeightFraction;
+            float srcW = srcH * pw / ph;
+            if (srcW > image.Width)           // image too narrow: fit width instead
+            {
+                srcW = image.Width;
+                srcH = srcW * ph / pw;
+            }
+
+            float srcX = (image.Width - srcW) / 2f + image.Width * OffsetX;
+            float srcY = image.Height * OffsetY;
+            srcX = Math.Max(0, Math.Min(srcX, image.Width - srcW));
+            srcY = Math.Max(0, Math.Min(srcY, image.Height - srcH));
+
+            cache = new Bitmap(cw, ch, PixelFormat.Format32bppPArgb);
+            using (var cg = Graphics.FromImage(cache))
+            {
+                cg.Clear(Color.Transparent);
+                cg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                cg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                cg.DrawImage(image, new Rectangle(0, 0, cw, ch),
+                    srcX, srcY, srcW, srcH, GraphicsUnit.Pixel, wrap);
+            }
+
+            // The view can slide up to (cw - pw) pixels, so keep the picture fully transparent
+            // for that many pixels, then fade in over FeatherWidth.
+            int lead = cw - pw;
+            int feather = (int)Math.Min(FeatherWidth, pw);
+            BakeFeather(cache, lead, feather);
+        }
+
+        // Multiplies the left part of the picture by a smooth 0 -> 1 ramp (premultiplied alpha)
+        private static void BakeFeather(Bitmap bmp, int lead, int feather)
+        {
+            int cols = Math.Min(bmp.Width, lead + feather);
+            if (cols <= 0 || feather <= 0) return;
+
+            var ramp = new float[cols];
+            for (int x = 0; x < cols; x++)
+                ramp[x] = x < lead ? 0f : Smooth((x - lead + 0.5f) / feather);
+
+            BitmapData data = bmp.LockBits(new Rectangle(0, 0, cols, bmp.Height),
+                ImageLockMode.ReadWrite, PixelFormat.Format32bppPArgb);
+            try
+            {
+                var row = new byte[cols * 4];
+                for (int y = 0; y < bmp.Height; y++)
+                {
+                    IntPtr ptr = IntPtr.Add(data.Scan0, y * data.Stride);
+                    Marshal.Copy(ptr, row, 0, row.Length);
+                    for (int x = 0; x < cols; x++)
+                    {
+                        float a = ramp[x];
+                        if (a >= 1f) continue;
+                        int o = x * 4;
+                        row[o] = (byte)(row[o] * a);
+                        row[o + 1] = (byte)(row[o + 1] * a);
+                        row[o + 2] = (byte)(row[o + 2] * a);
+                        row[o + 3] = (byte)(row[o + 3] * a);
+                    }
+                    Marshal.Copy(row, 0, ptr, row.Length);
+                }
+            }
+            finally
+            {
+                bmp.UnlockBits(data);
+            }
+        }
+
+        private void DrawCharacter(Graphics g)
+        {
+            int pw = PanelWidth, ph = Height;
+            if (pw <= 0 || ph <= 0) return;
+
+            if (image == null)
+            {
+                TextRenderer.DrawText(g, "Character image not found.\nPut it in RESOURCES.",
+                    Font, new Rectangle(Width - pw, 0, pw, ph), Color.Gray,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                return;
+            }
+
+            EnsureCache();
+            if (cache == null) return;
+
+            int px = Width - pw;
+            float padX = pw * CharacterParallax;
+            float padY = ph * CharacterParallax;
+            // Mouse right -> window moves right -> picture appears to move left.
+            float vx = padX * (1 + Clamp1(parallax.X));
+            float vy = padY * (1 + Clamp1(parallax.Y));
+
+            g.InterpolationMode = InterpolationMode.Bilinear;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.CompositingQuality = CompositingQuality.HighSpeed;
+            g.DrawImage(cache, new Rectangle(px, 0, pw, ph),
+                vx, vy, pw, ph, GraphicsUnit.Pixel, wrap);
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            cache?.Dispose();
+            cache = null;
+            base.OnSizeChanged(e);
+        }
+
+        // ------------------------------------------------------------------
+        // Mouse: hover glow + click "pop"
+        // ------------------------------------------------------------------
+        private void UpdateHover(Point p)
+        {
+            int found = -1;
+            for (int i = 0; i < items.Count; i++)
+            {
+                RectangleF r = RectangleF.Inflate(GetTextRect(i), 8, 4);
+                if (r.Contains(p)) { found = i; break; }
+            }
+
+            if (found != hoverIndex)
+            {
+                hoverIndex = found;
+                Cursor = found >= 0 ? Cursors.Hand : Cursors.Default;
+                InvalidateAnimated();
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            UpdateHover(e.Location);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hoverIndex != -1)
+            {
+                hoverIndex = -1;
+                Cursor = Cursors.Default;
+                InvalidateAnimated();
+            }
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (hoverIndex < 0 || popTimer.Enabled) return;   // only clicks on the text count
+            popIndex = hoverIndex;
+            popStep = 0;
+            popGrowing = true;
+            popTimer.Start();
+        }
+
+        private void PopTimer_Tick(object? sender, EventArgs e)
+        {
+            if (popIndex < 0 || popIndex >= items.Count) { popTimer.Stop(); return; }
+
+            Item item = items[popIndex];
+            popStep++;
+            float t = (float)popStep / PopSteps;
+
+            if (popGrowing)
+            {
+                item.FontSize = BaseSize + (PopSize - BaseSize) * t;
+                if (popStep >= PopSteps) { popGrowing = false; popStep = 0; }
+            }
+            else
+            {
+                item.FontSize = PopSize - (PopSize - BaseSize) * t;
+                if (popStep >= PopSteps)
+                {
+                    popTimer.Stop();
+                    item.FontSize = BaseSize;
+                    popIndex = -1;
+                    InvalidateAnimated();
+                    item.Callback?.Invoke();
+                    return;
+                }
+            }
+            InvalidateAnimated();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                popTimer.Dispose();
+                image?.Dispose();
+                cache?.Dispose();
+                wrap.Dispose();
+                fontFamily.Dispose();
+                foreach (var item in items) item.Reset();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}
