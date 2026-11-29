@@ -28,7 +28,9 @@ namespace WaifuTron.HOME
             // Put your image in the RESOURCES folder and set its
             // "Copy to Output Directory" property to "Copy if newer".
             string characterPath = Path.Combine(AppContext.BaseDirectory, "RESOURCES", CharacterFile);
-            var scene = new HomeScene(characterPath) { Dock = DockStyle.Fill };
+            // Faint full-window background pictures go in RESOURCES\BACKGROUNDS
+            string backgroundsPath = Path.Combine(AppContext.BaseDirectory, "RESOURCES", "BACKGROUNDS");
+            var scene = new HomeScene(characterPath, backgroundsPath) { Dock = DockStyle.Fill };
 
             // ---- Menu buttons (they sit on the bars, top to bottom) ----
             scene.AddItem("Start", StartAction);
