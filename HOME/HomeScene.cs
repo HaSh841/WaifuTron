@@ -29,35 +29,35 @@ namespace WaifuTron.HOME
         // ================== SETTINGS YOU CAN TWEAK ==================
 
         // ---- Character ----
-        private const int CharacterWidth = 400;          // width of the character area on the right
-        private const float VisibleHeightFraction = 0.55f; // 0.55 = about head to waist
-        private const float OffsetX = 0.06f;             // nudge the crop left/right
-        private const float OffsetY = 0f;                // nudge the crop up/down
-        private const float FeatherWidth = 160f;         // soft fade on the character's left edge
-        private const float CharacterParallax = 0.05f;   // how far she slides (fraction of her size)
+        internal const int CharacterWidth = 400;          // width of the character area on the right
+        internal const float VisibleHeightFraction = 0.55f; // 0.55 = about head to waist
+        internal const float OffsetX = 0.06f;             // nudge the crop left/right
+        internal const float OffsetY = 0f;                // nudge the crop up/down
+        internal const float FeatherWidth = 160f;         // soft fade on the character's left edge
+        internal const float CharacterParallax = 0.05f;   // how far she slides (fraction of her size)
 
         // ---- Bars ----
         // Leave as Color.Empty to take the colour from the character's hair automatically.
         // Or set your own, e.g. Color.FromArgb(244, 166, 178)
-        private static readonly Color ManualBarColor = Color.Empty;
-        private static readonly Color FallbackBarColor = Color.FromArgb(244, 168, 180);
-        private const int BarOpacity = 235;              // 0-255
-        private const int BarHeight = 32;
-        private const int BarGap = 14;                   // space between bars
+        internal static readonly Color ManualBarColor = Color.Empty;
+        internal static readonly Color FallbackBarColor = Color.FromArgb(244, 168, 180);
+        internal const int BarOpacity = 235;              // 0-255
+        internal const int BarHeight = 32;
+        internal const int BarGap = 14;                   // space between bars
         // Vertical position of the bar stack: 0.5 = middle of the window, bigger = lower.
-        private const float BarsVerticalCenter = 0.74f;
+        internal const float BarsVerticalCenter = 0.74f;
         // Where each bar starts, as a fraction of the window width (staggered like your mockup)
-        private static readonly float[] BarStart = { 0.15f, 0.23f, 0.30f };
+        internal static readonly float[] BarStart = { 0.15f, 0.23f, 0.30f };
         // Where each bar ends, in pixels past the left edge of the character area.
         // The bars run BEHIND the character, so the character's own feather hides/fades them.
         // (Bars that end past the right edge of the window just run off the screen.)
-        private static readonly float[] BarEnd = { 300f, 460f, 520f };
-        private const float TextPadding = 28f;           // gap between bar start and its text
+        internal static readonly float[] BarEnd = { 300f, 460f, 520f };
+        internal const float TextPadding = 28f;           // gap between bar start and its text
 
         // ---- Parallax (pixels at the window edge) ----
-        private static readonly float[] BarParallaxX = { 10f, 14f, 18f };  // each bar moves a bit differently
-        private const float BarParallaxY = 5f;
-        private const float TextExtraParallax = 4f;      // text drifts slightly more than its bar
+        internal static readonly float[] BarParallaxX = { 10f, 14f, 18f };  // each bar moves a bit differently
+        internal const float BarParallaxY = 5f;
+        internal const float TextExtraParallax = 4f;      // text drifts slightly more than its bar
 
         // ---- Font (used by BOTH the title and the menu text) ----
         // Change this to the exact name of the font you want.
@@ -65,49 +65,49 @@ namespace WaifuTron.HOME
         //   1. font files (.ttf / .otf) in RESOURCES\FONTS  (travels with your app)
         //   2. fonts installed in Windows
         //   3. the next one in FallbackFonts
-        private const string FontName = "Romance Delighter";
-        private static readonly string[] FallbackFonts =
+        internal const string FontName = "Romance Delighter";
+        internal static readonly string[] FallbackFonts =
             { "Edwardian Script ITC", "Palace Script MT", "Monotype Corsiva", "Times New Roman" };
 
         // ---- Menu text ----
         // (script fonts have small letters, so the sizes are bigger than a normal font)
-        private const float BaseSize = 20f;
-        private const float PopSize = 28f;
-        private const int PopSteps = 8;
-        private const float MenuTextOffsetY = 0f;        // nudge the menu text up (-) or down (+)
+        internal const float BaseSize = 20f;
+        internal const float PopSize = 28f;
+        internal const int PopSteps = 8;
+        internal const float MenuTextOffsetY = 0f;        // nudge the menu text up (-) or down (+)
 
         // ---- Title ----
-        private const string TitleText = "WaifuTron";
-        private const float TitleSize = 64f;             // points
-        private const float TitleLeft = 0.03f;           // position, as a fraction of the window
-        private const float TitleTop = 0.05f;
-        private const float TitleParallaxX = 16f;        // pixels it drifts at the window edge
-        private const float TitleParallaxY = 10f;
+        internal const string TitleText = "WaifuTron";
+        internal const float TitleSize = 64f;             // points
+        internal const float TitleLeft = 0.03f;           // position, as a fraction of the window
+        internal const float TitleTop = 0.05f;
+        internal const float TitleParallaxX = 16f;        // pixels it drifts at the window edge
+        internal const float TitleParallaxY = 10f;
 
         // ---- Background pictures ----
         // Pictures are taken from RESOURCES\BACKGROUNDS (png / jpg / bmp / gif). One fills the
         // whole window, faintly, and a new one fades in every few seconds.
-        private const float BackgroundOpacity = 0.18f;   // 0-1, lower = fainter (menu/character clearer)
-        private const int BackgroundIntervalMs = 3000;   // a new picture every 3 seconds
-        private const int BackgroundFadeMs = 900;        // how long the cross-fade takes
+        internal const float BackgroundOpacity = 0.18f;   // 0-1, lower = fainter (menu/character clearer)
+        internal const int BackgroundIntervalMs = 3000;   // a new picture every 3 seconds
+        internal const int BackgroundFadeMs = 900;        // how long the cross-fade takes
 
         // ---- Startup fade-in (starts black, then the screen fades in) ----
-        private const int IntroHoldMs = 300;             // stays fully black for this long
-        private const int IntroFadeMs = 1800;            // then fades in over this long
+        internal const int IntroHoldMs = 300;             // stays fully black for this long
+        internal const int IntroFadeMs = 1800;            // then fades in over this long
 
         // ---- Music ----
         // Background music from RESOURCES\BGM. It fades in together with the screen.
         // 0-1: how loud the music gets at its loudest (the click sound is always full volume,
         // so keep this lower than 1 to keep the music quieter than the click).
-        private const float BgmVolume = 0.20f;
+        internal const float BgmVolume = 0.30f;
 
         // ---- Exit fade-out (screen fades to black, music fades to silence, sound finishes) ----
-        private const int OutroFadeMs = 1500;            // how long the fade to black takes
-        private const int OutroMaxWaitMs = 3000;         // longest wait at black for the click sound to end
+        internal const int OutroFadeMs = 1500;            // how long the fade to black takes
+        internal const int OutroMaxWaitMs = 3000;         // longest wait at black for the click sound to end
 
         // =============================================================
 
-        private const int GlowMargin = 14;
+        internal const int GlowMargin = 14;
 
         private sealed class Item
         {
@@ -597,7 +597,7 @@ namespace WaifuTron.HOME
 
         // Turns text into an outline. If the chosen font can't draw it (missing style, no glyphs,
         // broken font file) it falls back to a normal serif font, so the menu never disappears.
-        private GraphicsPath BuildTextPath(string text, float emSize, RectangleF rect, StringFormat format)
+        internal GraphicsPath BuildTextPath(string text, float emSize, RectangleF rect, StringFormat format)
         {
             var path = new GraphicsPath();
             try
@@ -636,6 +636,7 @@ namespace WaifuTron.HOME
 
         private void DrawTitle(Graphics g)
         {
+            if (TitleAlpha <= 0.001f) return;                    // MENU HOOK
             EnsureTitle();
             if (titlePath == null) return;
 
@@ -647,7 +648,12 @@ namespace WaifuTron.HOME
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.TranslateTransform(x, y);
-            g.FillPath(Brushes.Black, titlePath);
+            if (TitleAlpha >= 0.999f) g.FillPath(Brushes.Black, titlePath);
+            else
+            {
+                using var fade = new SolidBrush(Color.FromArgb((int)Math.Round(255f * TitleAlpha), 0, 0, 0));   // MENU HOOK
+                g.FillPath(fade, titlePath);
+            }
             g.Restore(state);
         }
 
@@ -831,10 +837,13 @@ namespace WaifuTron.HOME
         // opaque and her feathered left edge is what makes the bar fade out.
         private void DrawBar(Graphics g, int i)
         {
+            float reveal = RevealOf(i);                          // MENU HOOK
+            if (reveal <= 0.001f) return;                        // MENU HOOK
             PointF off = BarOffset(i);
             float top = BarTop(i) + off.Y;
             float x0 = BarLeft(i) + off.X;
             float x1 = PanelLeft + Param(BarEnd, i) + off.X;
+            x0 = x1 - (x1 - x0) * reveal;                        // MENU HOOK: slides toward the character
             if (x1 - x0 < 2f) return;
 
             using var brush = new SolidBrush(Color.FromArgb(BarOpacity, barColor));
@@ -847,7 +856,10 @@ namespace WaifuTron.HOME
             EnsureItem(item);
             if (item.Path == null) return;
 
+            float reveal = RevealOf(i);                          // MENU HOOK
+            if (reveal <= 0.001f) return;                        // MENU HOOK
             PointF o = TextOrigin(i);
+            o.X += RevealShift(i);                               // MENU HOOK: travels with its bar
 
             if (i == hoverIndex)
             {
@@ -864,7 +876,12 @@ namespace WaifuTron.HOME
             var state = g.Save();
             g.TranslateTransform(o.X, o.Y);
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.FillPath(Brushes.Black, item.Path);
+            if (reveal >= 0.999f) g.FillPath(Brushes.Black, item.Path);
+            else
+            {
+                using var fade = new SolidBrush(Color.FromArgb((int)Math.Round(255f * reveal), 0, 0, 0));   // MENU HOOK
+                g.FillPath(fade, item.Path);
+            }
             g.Restore(state);
         }
 
@@ -993,7 +1010,7 @@ namespace WaifuTron.HOME
         // ------------------------------------------------------------------
         private void UpdateHover(Point p)
         {
-            if (!introDone || outroActive) return;     // menu can't be used while fading in or out
+            if (!introDone || outroActive || InputLocked) return;     // MENU HOOK: menu can't be used while fading in/out or while the MENU page is open
             int found = -1;
             for (int i = 0; i < items.Count; i++)
             {
@@ -1064,6 +1081,57 @@ namespace WaifuTron.HOME
                 }
             }
             InvalidateAnimated();
+        }
+
+        // ------------------------------------------------------------------
+        // MENU HOOKS - used by MENU\MenuScene.cs for the Home <-> Menu page transition.
+        // On their own they change nothing: with the defaults below the home screen
+        // looks and behaves exactly as before.
+        // ------------------------------------------------------------------
+        internal float TitleAlpha = 1f;                                              // 1 = visible, 0 = hidden
+        internal readonly float[] BarReveal = { 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f };   // per bar: 1 = out, 0 = hidden behind the character
+        internal bool InputLocked { get; private set; }
+        internal bool IsBusy => !introDone || outroActive;                           // fading in / fading out
+        internal Color BarColor => barColor;
+        internal float PanelLeftX => PanelLeft;
+
+        private float RevealOf(int i) => BarReveal[Math.Min(i, BarReveal.Length - 1)];
+
+        // how far (px) the bar's left edge has slid to the right; its text travels with it
+        private float RevealShift(int i)
+        {
+            float reveal = RevealOf(i);
+            if (reveal >= 1f) return 0f;
+            PointF off = BarOffset(i);
+            float x0 = BarLeft(i) + off.X;
+            float x1 = PanelLeft + Param(BarEnd, i) + off.X;
+            return (x1 - x0) * (1f - reveal);
+        }
+
+        internal void LockInput(bool locked)
+        {
+            InputLocked = locked;
+            if (locked && hoverIndex != -1)
+            {
+                hoverIndex = -1;
+                Cursor = Cursors.Default;
+                InvalidateAnimated();
+            }
+        }
+
+        internal void PlayClick() => clickSound.Play();
+        internal void SetBgmLevel(float v01) => bgm.SetMaster(v01);      // 0..1
+        internal void SetSfxLevel(float v01) => clickSound.SetVolume(v01); // 0..1
+
+        // The three layers the menu page re-uses so it looks identical to the home screen
+        internal void PaintBackgroundLayer(Graphics g) { g.Clear(BackColor); DrawBackgrounds(g); }
+        internal void PaintCharacterLayer(Graphics g) => DrawCharacter(g);
+        internal void PaintCoverLayer(Graphics g)
+        {
+            int cover = CoverAlpha();
+            if (cover <= 0) return;
+            using var black = new SolidBrush(Color.FromArgb(cover, 0, 0, 0));
+            g.FillRectangle(black, ClientRectangle);
         }
 
         protected override void Dispose(bool disposing)

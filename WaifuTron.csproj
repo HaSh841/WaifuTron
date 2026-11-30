@@ -9,7 +9,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Folder Include="MENU\" />
     <Folder Include="SIMPLETRON\" />
   </ItemGroup>
 

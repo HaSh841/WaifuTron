@@ -2,6 +2,7 @@
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
+using WaifuTron.MENU;
 
 namespace WaifuTron.HOME
 {
@@ -14,6 +15,9 @@ namespace WaifuTron.HOME
         private const string CharacterFile = "wife2.png";
 
         private ParallaxController? parallax;
+        private HomeScene? scene;          // the home screen
+        private MenuScene? menu;           // the Menu-Settings page (see the MENU folder)
+        private PointF lastParallax;       // mouse parallax before the Parallax setting is applied
 
         public HomeForm()
         {
@@ -30,7 +34,7 @@ namespace WaifuTron.HOME
             string characterPath = Path.Combine(AppContext.BaseDirectory, "RESOURCES", CharacterFile);
             // Faint full-window background pictures go in RESOURCES\BACKGROUNDS
             string backgroundsPath = Path.Combine(AppContext.BaseDirectory, "RESOURCES", "BACKGROUNDS");
-            var scene = new HomeScene(characterPath, backgroundsPath) { Dock = DockStyle.Fill };
+            scene = new HomeScene(characterPath, backgroundsPath) { Dock = DockStyle.Fill };
 
             // ---- Menu buttons (they sit on the bars, top to bottom) ----
             scene.AddItem("Start", StartAction);
@@ -39,14 +43,46 @@ namespace WaifuTron.HOME
 
             Controls.Add(scene);
 
+            // ---- Menu-Settings page (lives in the MENU folder, same window, starts hidden) ----
+            menu = new MenuScene(scene, homeRowCount: 3) { Dock = DockStyle.Fill, Visible = false };
+            Controls.Add(menu);
+            KeyPreview = true;                                  // so Esc can go back from the menu
+
+            AppSettings.Changed += ApplySettings;
+            ApplySettings();
+
             // ---- Parallax (see Parallax.cs) ----
             parallax = new ParallaxController(this);
-            parallax.AddLayer(o => scene.Parallax = o, 1f);
+            parallax.AddLayer(o => { lastParallax = o; ApplyParallax(); }, 1f);
             parallax.Start();
+        }
+
+        // Passes the three Menu-Settings values on to the scene (called at start and on every change)
+        private void ApplySettings()
+        {
+            scene?.SetBgmLevel(AppSettings.Bgm / 100f);
+            scene?.SetSfxLevel(AppSettings.Sfx / 100f);
+            ApplyParallax();
+        }
+
+        // Parallax setting 0-100: 100 = full effect, 0 = everything stays still
+        private void ApplyParallax()
+        {
+            float k = AppSettings.Parallax / 100f;
+            var p = new PointF(lastParallax.X * k, lastParallax.Y * k);
+            if (scene != null) scene.Parallax = p;
+            if (menu != null) menu.Parallax = p;
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape) menu?.GoBack();
+            base.OnKeyDown(e);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            AppSettings.Changed -= ApplySettings;
             parallax?.Dispose();
             base.OnFormClosed(e);
         }
@@ -59,10 +95,8 @@ namespace WaifuTron.HOME
 
         private void MenuAction()
         {
-            // TODO: open your MENU form, e.g.
-            // new WaifuTron.MENU.MenuForm().Show();
-            // Hide();
-            MessageBox.Show("Menu clicked!");
+            // Plays the sample animation and shows the Menu-Settings page (MENU\MenuScene.cs)
+            menu?.Open();
         }
     }
 }

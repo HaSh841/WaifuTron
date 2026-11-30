@@ -20,6 +20,7 @@ namespace WaifuTron.HOME
         private readonly List<string> aliases = new List<string>();
         private readonly Random rng = new Random();
         private string? lastAlias;
+        private int volume = 1000;   // MCI volume 0..1000 (set from the SFx slider of the MENU page)
 
         public ClickSound(string folder)
         {
@@ -53,6 +54,12 @@ namespace WaifuTron.HOME
             }
         }
 
+        // 0..1
+        public void SetVolume(float value)
+        {
+            volume = (int)Math.Round(1000f * Math.Max(0f, Math.Min(1f, value)));
+        }
+
         public void Play()
         {
             if (aliases.Count == 0) return;
@@ -60,6 +67,7 @@ namespace WaifuTron.HOME
             {
                 string alias = aliases[rng.Next(aliases.Count)];
                 lastAlias = alias;
+                mciSendString($"setaudio {alias} volume to {volume}", null, 0, IntPtr.Zero);
                 mciSendString($"play {alias} from 0", null, 0, IntPtr.Zero);
             }
             catch { /* ignore */ }
