@@ -10,11 +10,13 @@
 
   <ItemGroup>
     <Folder Include="MENU\" />
-    <Folder Include="RESOURCES\BGM\" />
     <Folder Include="SIMPLETRON\" />
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="RESOURCES\BGM\bgm.wav">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Update="RESOURCES\CLICK_SFX\Assorted_SE12-10.wav">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

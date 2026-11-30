@@ -19,6 +19,7 @@ namespace WaifuTron.HOME
 
         private readonly List<string> aliases = new List<string>();
         private readonly Random rng = new Random();
+        private string? lastAlias;
 
         public ClickSound(string folder)
         {
@@ -58,9 +59,26 @@ namespace WaifuTron.HOME
             try
             {
                 string alias = aliases[rng.Next(aliases.Count)];
+                lastAlias = alias;
                 mciSendString($"play {alias} from 0", null, 0, IntPtr.Zero);
             }
             catch { /* ignore */ }
+        }
+
+        // True while the last click sound is still playing (used so closing the app doesn't cut it off)
+        public bool IsPlaying()
+        {
+            if (lastAlias == null) return false;
+            try
+            {
+                var mode = new StringBuilder(64);
+                mciSendString($"status {lastAlias} mode", mode, mode.Capacity, IntPtr.Zero);
+                return mode.ToString() == "playing";
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public void Dispose()

@@ -95,6 +95,16 @@ namespace WaifuTron.HOME
         private const int IntroHoldMs = 300;             // stays fully black for this long
         private const int IntroFadeMs = 1800;            // then fades in over this long
 
+        // ---- Music ----
+        // Background music from RESOURCES\BGM. It fades in together with the screen.
+        // 0-1: how loud the music gets at its loudest (the click sound is always full volume,
+        // so keep this lower than 1 to keep the music quieter than the click).
+        private const float BgmVolume = 0.30f;
+
+        // ---- Exit fade-out (screen fades to black, music fades to silence, sound finishes) ----
+        private const int OutroFadeMs = 1500;            // how long the fade to black takes
+        private const int OutroMaxWaitMs = 3000;         // longest wait at black for the click sound to end
+
         // =============================================================
 
         private const int GlowMargin = 14;
@@ -153,6 +163,7 @@ namespace WaifuTron.HOME
         private readonly List<BackgroundPic> backgrounds = new List<BackgroundPic>();
         private readonly string[] backgroundFiles;
         private readonly ClickSound clickSound;
+        private readonly BgmPlayer bgm;
         private int backgroundIndex;
         private bool generating;
         private readonly Stopwatch clock = Stopwatch.StartNew();
@@ -167,6 +178,14 @@ namespace WaifuTron.HOME
             new System.Windows.Forms.Timer { Interval = 15 };
         private long introStart;
         private bool introDone;
+
+        // ---- exit fade-out ----
+        private readonly System.Windows.Forms.Timer outroTimer =
+            new System.Windows.Forms.Timer { Interval = 15 };
+        private long outroStart;
+        private bool outroActive;
+        private bool outroDone;
+        private Form? hostForm;
         private readonly ColorMatrix bgMatrix = new ColorMatrix();
 
         // -1..1 on each axis, set by the ParallaxController
@@ -184,9 +203,10 @@ namespace WaifuTron.HOME
             }
         }
 
-        // backgroundFolder and clickSfxFolder are optional: if left out,
-        // RESOURCES\BACKGROUNDS and RESOURCES\CLICK_SFX are used
-        public HomeScene(string characterPath, string? backgroundFolder = null, string? clickSfxFolder = null)
+        // The folders are optional: if left out, RESOURCES\BACKGROUNDS, RESOURCES\CLICK_SFX
+        // and RESOURCES\BGM are used
+        public HomeScene(string characterPath, string? backgroundFolder = null,
+                         string? clickSfxFolder = null, string? bgmFolder = null)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
@@ -214,9 +234,12 @@ namespace WaifuTron.HOME
                 System.IO.Path.Combine(AppContext.BaseDirectory, "RESOURCES", "BACKGROUNDS"));
             clickSound = new ClickSound(clickSfxFolder ??
                 System.IO.Path.Combine(AppContext.BaseDirectory, "RESOURCES", "CLICK_SFX"));
+            bgm = new BgmPlayer(bgmFolder ??
+                System.IO.Path.Combine(AppContext.BaseDirectory, "RESOURCES", "BGM"), BgmVolume);
 
             bgTimer.Tick += BgTimer_Tick;
             introTimer.Tick += IntroTimer_Tick;
+            outroTimer.Tick += OutroTimer_Tick;
             fadeTimer.Tick += FadeTimer_Tick;
         }
 
@@ -227,6 +250,11 @@ namespace WaifuTron.HOME
 
             introStart = clock.ElapsedMilliseconds;   // start the black -> screen fade
             introTimer.Start();
+            bgm.Start();                              // music starts silent, fades in with the screen
+
+            // when the window is asked to close, fade out first instead of closing straight away
+            hostForm = FindForm();
+            if (hostForm != null) hostForm.FormClosing += HostForm_FormClosing;
         }
 
         public void AddItem(string text, Action callback)
@@ -712,7 +740,7 @@ namespace WaifuTron.HOME
             DrawTitle(g);
 
             // black cover for the startup fade-in (drawn last so it hides everything)
-            int cover = IntroCoverAlpha();
+            int cover = CoverAlpha();
             if (cover > 0)
             {
                 using var black = new SolidBrush(Color.FromArgb(cover, 0, 0, 0));
@@ -730,10 +758,69 @@ namespace WaifuTron.HOME
             return (int)Math.Round(255f * (1f - Smooth(p)));
         }
 
+        // How black the screen is right now (intro fade-in or exit fade-out)
+        private int CoverAlpha()
+        {
+            if (outroActive)
+            {
+                float p = (clock.ElapsedMilliseconds - outroStart) / (float)OutroFadeMs;
+                return (int)Math.Round(255f * Smooth(p));
+            }
+            return IntroCoverAlpha();
+        }
+
+        // ---- exit: fade to black + music down to silence, let the click sound finish, then close ----
+        private void HostForm_FormClosing(object? sender, FormClosingEventArgs e)
+        {
+            if (e.CloseReason != CloseReason.UserClosing) return;   // Windows shutting down etc.: don't delay
+            if (outroDone) return;                                   // fade finished: let it close
+
+            e.Cancel = true;                                         // not yet - fade out first
+            if (!outroActive) StartOutro();
+        }
+
+        private void StartOutro()
+        {
+            outroActive = true;
+            outroStart = clock.ElapsedMilliseconds;
+
+            introDone = true;
+            introTimer.Stop();
+            bgTimer.Stop();                       // no new background pictures while leaving
+
+            hoverIndex = -1;
+            Cursor = Cursors.Default;
+            outroTimer.Start();
+        }
+
+        private void OutroTimer_Tick(object? sender, EventArgs e)
+        {
+            long now = clock.ElapsedMilliseconds;
+            float p = (now - outroStart) / (float)OutroFadeMs;
+
+            bgm.SetFade(1f - Smooth(p));          // same curve as the screen, so they stay in sync
+            Invalidate();
+
+            if (p < 1f) return;
+
+            // fully black and silent now: give the click sound time to finish (but not forever)
+            long waited = now - outroStart - OutroFadeMs;
+            if (clickSound.IsPlaying() && waited < OutroMaxWaitMs) return;
+
+            outroTimer.Stop();
+            outroDone = true;
+            hostForm?.Close();                    // this time the form really closes
+        }
+
         private void IntroTimer_Tick(object? sender, EventArgs e)
         {
+            if (outroActive) return;
             Invalidate();
-            if (IntroCoverAlpha() == 0)
+
+            int cover = IntroCoverAlpha();
+            bgm.SetFade(1f - cover / 255f);   // same curve as the screen fade, so they stay in sync
+
+            if (cover == 0)
             {
                 introDone = true;
                 introTimer.Stop();
@@ -906,7 +993,7 @@ namespace WaifuTron.HOME
         // ------------------------------------------------------------------
         private void UpdateHover(Point p)
         {
-            if (!introDone) return;     // menu can't be used while the screen is still fading in
+            if (!introDone || outroActive) return;     // menu can't be used while fading in or out
             int found = -1;
             for (int i = 0; i < items.Count; i++)
             {
@@ -942,7 +1029,7 @@ namespace WaifuTron.HOME
         protected override void OnMouseClick(MouseEventArgs e)
         {
             base.OnMouseClick(e);
-            if (!introDone || hoverIndex < 0 || popTimer.Enabled) return;   // only clicks on the text count
+            if (!introDone || outroActive || hoverIndex < 0 || popTimer.Enabled) return;   // only clicks on the text count
             clickSound.Play();
             popIndex = hoverIndex;
             popStep = 0;
@@ -986,7 +1073,10 @@ namespace WaifuTron.HOME
                 popTimer.Dispose();
                 bgTimer.Dispose();
                 introTimer.Dispose();
+                outroTimer.Dispose();
+                if (hostForm != null) hostForm.FormClosing -= HostForm_FormClosing;
                 clickSound.Dispose();
+                bgm.Dispose();
                 fadeTimer.Dispose();
                 bgAttr.Dispose();
                 foreach (var b in backgrounds) b.Bmp.Dispose();
