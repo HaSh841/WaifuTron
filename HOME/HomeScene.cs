@@ -99,7 +99,7 @@ namespace WaifuTron.HOME
         // Background music from RESOURCES\BGM. It fades in together with the screen.
         // 0-1: how loud the music gets at its loudest (the click sound is always full volume,
         // so keep this lower than 1 to keep the music quieter than the click).
-        private const float BgmVolume = 0.30f;
+        private const float BgmVolume = 0.20f;
 
         // ---- Exit fade-out (screen fades to black, music fades to silence, sound finishes) ----
         private const int OutroFadeMs = 1500;            // how long the fade to black takes

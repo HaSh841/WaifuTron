@@ -13,6 +13,8 @@ namespace WaifuTron.HOME
     // The volume is controlled from outside with SetFade(0..1), so the music can fade in
     // together with the screen. maxVolume (0..1) is the loudest it ever gets.
     // Uses the built-in Windows media player (winmm), so no extra packages are needed.
+    // Both .wav and .mp3 are opened with the "mpegvideo" device, because the "waveaudio"
+    // device often ignores volume commands.
     internal sealed class BgmPlayer : IDisposable
     {
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
@@ -80,8 +82,17 @@ namespace WaifuTron.HOME
 
             int v = (int)Math.Round(1000f * maxVolume * fade);   // MCI volume is 0..1000
             if (v == lastVolume) return;
-            lastVolume = v;
-            mciSendString($"setaudio {Alias} volume to {v}", null, 0, IntPtr.Zero);
+
+            int result = mciSendString($"setaudio {Alias} volume to {v}", null, 0, IntPtr.Zero);
+            if (result == 0)
+            {
+                lastVolume = v;
+            }
+            else
+            {
+                lastVolume = -1;   // failed: try again next time
+                System.Diagnostics.Debug.WriteLine($"BGM setaudio volume failed (MCI error {result})");
+            }
         }
 
         private void PlayNext()
@@ -92,9 +103,9 @@ namespace WaifuTron.HOME
             {
                 index = (index + 1) % tracks.Count;
                 string file = tracks[index];
-                string type = Path.GetExtension(file).ToLowerInvariant() == ".mp3" ? "mpegvideo" : "waveaudio";
 
-                if (mciSendString($"open \"{file}\" type {type} alias {Alias}", null, 0, IntPtr.Zero) != 0)
+                // "mpegvideo" handles both .wav and .mp3 and supports setaudio volume reliably
+                if (mciSendString($"open \"{file}\" type mpegvideo alias {Alias}", null, 0, IntPtr.Zero) != 0)
                     continue;   // this file can't be opened: try the next one
 
                 isOpen = true;
