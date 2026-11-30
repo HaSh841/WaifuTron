@@ -152,6 +152,7 @@ namespace WaifuTron.HOME
 
         private readonly List<BackgroundPic> backgrounds = new List<BackgroundPic>();
         private readonly string[] backgroundFiles;
+        private readonly ClickSound clickSound;
         private int backgroundIndex;
         private bool generating;
         private readonly Stopwatch clock = Stopwatch.StartNew();
@@ -183,8 +184,9 @@ namespace WaifuTron.HOME
             }
         }
 
-        // backgroundFolder is optional: if left out, RESOURCES\BACKGROUNDS is used
-        public HomeScene(string characterPath, string? backgroundFolder = null)
+        // backgroundFolder and clickSfxFolder are optional: if left out,
+        // RESOURCES\BACKGROUNDS and RESOURCES\CLICK_SFX are used
+        public HomeScene(string characterPath, string? backgroundFolder = null, string? clickSfxFolder = null)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
@@ -210,6 +212,9 @@ namespace WaifuTron.HOME
 
             backgroundFiles = FindBackgrounds(backgroundFolder ??
                 System.IO.Path.Combine(AppContext.BaseDirectory, "RESOURCES", "BACKGROUNDS"));
+            clickSound = new ClickSound(clickSfxFolder ??
+                System.IO.Path.Combine(AppContext.BaseDirectory, "RESOURCES", "CLICK_SFX"));
+
             bgTimer.Tick += BgTimer_Tick;
             introTimer.Tick += IntroTimer_Tick;
             fadeTimer.Tick += FadeTimer_Tick;
@@ -938,6 +943,7 @@ namespace WaifuTron.HOME
         {
             base.OnMouseClick(e);
             if (!introDone || hoverIndex < 0 || popTimer.Enabled) return;   // only clicks on the text count
+            clickSound.Play();
             popIndex = hoverIndex;
             popStep = 0;
             popGrowing = true;
@@ -980,6 +986,7 @@ namespace WaifuTron.HOME
                 popTimer.Dispose();
                 bgTimer.Dispose();
                 introTimer.Dispose();
+                clickSound.Dispose();
                 fadeTimer.Dispose();
                 bgAttr.Dispose();
                 foreach (var b in backgrounds) b.Bmp.Dispose();
