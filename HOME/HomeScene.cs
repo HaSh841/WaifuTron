@@ -91,6 +91,10 @@ namespace WaifuTron.HOME
         private const int BackgroundIntervalMs = 3000;   // a new picture every 3 seconds
         private const int BackgroundFadeMs = 900;        // how long the cross-fade takes
 
+        // ---- Startup fade-in (starts black, then the screen fades in) ----
+        private const int IntroHoldMs = 300;             // stays fully black for this long
+        private const int IntroFadeMs = 1800;            // then fades in over this long
+
         // =============================================================
 
         private const int GlowMargin = 14;
@@ -156,6 +160,12 @@ namespace WaifuTron.HOME
         private readonly System.Windows.Forms.Timer fadeTimer =
             new System.Windows.Forms.Timer { Interval = 30 };
         private readonly ImageAttributes bgAttr = new ImageAttributes();
+
+        // ---- startup fade-in ----
+        private readonly System.Windows.Forms.Timer introTimer =
+            new System.Windows.Forms.Timer { Interval = 15 };
+        private long introStart;
+        private bool introDone;
         private readonly ColorMatrix bgMatrix = new ColorMatrix();
 
         // -1..1 on each axis, set by the ParallaxController
@@ -201,6 +211,7 @@ namespace WaifuTron.HOME
             backgroundFiles = FindBackgrounds(backgroundFolder ??
                 System.IO.Path.Combine(AppContext.BaseDirectory, "RESOURCES", "BACKGROUNDS"));
             bgTimer.Tick += BgTimer_Tick;
+            introTimer.Tick += IntroTimer_Tick;
             fadeTimer.Tick += FadeTimer_Tick;
         }
 
@@ -208,6 +219,9 @@ namespace WaifuTron.HOME
         {
             base.OnHandleCreated(e);
             bgTimer.Start();
+
+            introStart = clock.ElapsedMilliseconds;   // start the black -> screen fade
+            introTimer.Start();
         }
 
         public void AddItem(string text, Action callback)
@@ -691,6 +705,34 @@ namespace WaifuTron.HOME
             DrawCharacter(g);
             for (int i = 0; i < items.Count; i++) DrawText(g, i);
             DrawTitle(g);
+
+            // black cover for the startup fade-in (drawn last so it hides everything)
+            int cover = IntroCoverAlpha();
+            if (cover > 0)
+            {
+                using var black = new SolidBrush(Color.FromArgb(cover, 0, 0, 0));
+                g.FillRectangle(black, ClientRectangle);
+            }
+        }
+
+        // 255 = fully black ... 0 = fully visible
+        private int IntroCoverAlpha()
+        {
+            if (introDone) return 0;
+            long t = clock.ElapsedMilliseconds - introStart - IntroHoldMs;
+            float p = t <= 0 ? 0f : t / (float)IntroFadeMs;
+            if (p >= 1f) return 0;
+            return (int)Math.Round(255f * (1f - Smooth(p)));
+        }
+
+        private void IntroTimer_Tick(object? sender, EventArgs e)
+        {
+            Invalidate();
+            if (IntroCoverAlpha() == 0)
+            {
+                introDone = true;
+                introTimer.Stop();
+            }
         }
 
         // Plain solid bar. It is drawn BEFORE the character, so she covers it where she is
@@ -859,6 +901,7 @@ namespace WaifuTron.HOME
         // ------------------------------------------------------------------
         private void UpdateHover(Point p)
         {
+            if (!introDone) return;     // menu can't be used while the screen is still fading in
             int found = -1;
             for (int i = 0; i < items.Count; i++)
             {
@@ -894,7 +937,7 @@ namespace WaifuTron.HOME
         protected override void OnMouseClick(MouseEventArgs e)
         {
             base.OnMouseClick(e);
-            if (hoverIndex < 0 || popTimer.Enabled) return;   // only clicks on the text count
+            if (!introDone || hoverIndex < 0 || popTimer.Enabled) return;   // only clicks on the text count
             popIndex = hoverIndex;
             popStep = 0;
             popGrowing = true;
@@ -936,6 +979,7 @@ namespace WaifuTron.HOME
             {
                 popTimer.Dispose();
                 bgTimer.Dispose();
+                introTimer.Dispose();
                 fadeTimer.Dispose();
                 bgAttr.Dispose();
                 foreach (var b in backgrounds) b.Bmp.Dispose();

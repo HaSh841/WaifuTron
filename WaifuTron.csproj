@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <Folder Include="MENU\" />
+    <Folder Include="RESOURCES\BGM\" />
+    <Folder Include="RESOURCES\CLICK_SFX\" />
     <Folder Include="SIMPLETRON\" />
   </ItemGroup>
 
