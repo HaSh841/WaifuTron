@@ -604,7 +604,9 @@ namespace WaifuTron.HOME
             g.Restore(state);
         }
 
-        // Builds (once) the outline of the text at the current size
+        // Builds (once) the outline of the text at the current size.
+        // The text is laid out in a big, tall box (so a tall script font can never be "too big
+        // to fit" and vanish), then moved so it sits in the middle of its bar.
         private void EnsureItem(Item item)
         {
             int dpi = DeviceDpi;
@@ -612,13 +614,25 @@ namespace WaifuTron.HOME
 
             item.Reset();
             float emSize = item.FontSize * dpi / 72f;
+            var layout = new RectangleF(0, 0, 4000f, 1000f);
+            using var format = new StringFormat(StringFormat.GenericTypographic);
 
-            using var format = new StringFormat(StringFormat.GenericTypographic)
+            // Reference text: the height of a capital sitting on the baseline. Every item is
+            // centred using this, so all the menu words line up at the same height.
+            float refCenterY;
+            using (GraphicsPath refPath = BuildTextPath("Mx", emSize, layout, format))
             {
-                Alignment = StringAlignment.Near,
-                LineAlignment = StringAlignment.Center
-            };
-            GraphicsPath path = BuildTextPath(item.Text, emSize, new RectangleF(0, 0, 600f, BarHeight), format);
+                RectangleF rb = refPath.GetBounds();
+                refCenterY = rb.Top + rb.Height / 2f;
+            }
+
+            GraphicsPath path = BuildTextPath(item.Text, emSize, layout, format);
+            RectangleF b = path.GetBounds();
+            using (var m = new Matrix())
+            {
+                m.Translate(-b.X, BarHeight / 2f - refCenterY);   // ink starts at x=0, centred on the bar
+                path.Transform(m);
+            }
 
             item.Path = path;
             item.PathBounds = path.GetBounds();
