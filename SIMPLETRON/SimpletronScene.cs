@@ -129,7 +129,8 @@ namespace WaifuTron.SIMPLETRON
         private readonly List<Control> ctrls = new List<Control>();
         private PillButton btnSample = null!, btnLoad = null!, btnRun = null!, btnStep = null!, btnReset = null!;
         private Label lblStatus = null!, lblRegs = null!;
-        private TextBox txtProgram = null!, txtConsole = null!, txtInput = null!;
+        private HintTextBox txtProgram = null!;     // empty box that only SHOWS the sample as a faint hint
+        private TextBox txtConsole = null!, txtInput = null!;
         private MemoryView memView = null!;
         private Font? uiFont, monoFont;
         private int fontPx = -1;
@@ -790,7 +791,9 @@ namespace WaifuTron.SIMPLETRON
             lblRegs = MakeLabel(ContentAlignment.MiddleRight, InnerColor);
 
             // text boxes have no border of their own: they sit inside the inner cards
-            txtProgram = new TextBox
+            // the box starts EMPTY: the sample is only a faint hint that disappears when you click in
+            // (the "Sample" button still puts the sample in as real text)
+            txtProgram = new HintTextBox
             {
                 Multiline = true,
                 AcceptsReturn = true,
@@ -798,7 +801,7 @@ namespace WaifuTron.SIMPLETRON
                 ScrollBars = ScrollBars.None,
                 BorderStyle = BorderStyle.None,
                 BackColor = InnerColor,
-                Text = SampleProgram,
+                Hint = SampleProgram,
                 Visible = false
             };
             Controls.Add(txtProgram); ctrls.Add(txtProgram);
