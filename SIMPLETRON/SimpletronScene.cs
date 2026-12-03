@@ -134,6 +134,9 @@ namespace WaifuTron.SIMPLETRON
 
         // Simpletron
         private readonly SimpletronMachine machine = new SimpletronMachine();
+        // error / success voice lines (files in RESOURCES\CLICK_SFX\SIMPLETRON, see ResultSound.cs)
+        private readonly ResultSound resultSound = new ResultSound(                                   // <-- NEW
+            Path.Combine(AppContext.BaseDirectory, "RESOURCES", "SIMPLETRON_SFX"));          // <-- NEW
         private readonly System.Windows.Forms.Timer runTimer =
             new System.Windows.Forms.Timer { Interval = 15 };
         private bool running;
@@ -1083,7 +1086,15 @@ namespace WaifuTron.SIMPLETRON
 
         // Reads the editor: one word per line, optional "NN:" / "NN ?" address prefix,
         // comments after ; # or //, and -99999 ends the program.
-        private bool LoadFromEditor()
+        // any syntax error in the program box plays the error voice
+        private bool LoadFromEditor()                                  // <-- NEW (wrapper)
+        {
+            bool ok = LoadFromEditorCore();
+            if (!ok) resultSound.PlayError();
+            return ok;
+        }
+
+        private bool LoadFromEditorCore()                              // <-- NEW (your old LoadFromEditor, renamed)
         {
             int[] image = new int[SimpletronMachine.MemorySize];
             int next = 0;
@@ -1181,6 +1192,8 @@ namespace WaifuTron.SIMPLETRON
             }
             else if (machine.Status != SimpletronMachine.State.Ready)
             {
+                if (machine.Status == SimpletronMachine.State.Halted) resultSound.PlaySuccess();       // <-- NEW
+                else if (machine.Status == SimpletronMachine.State.Error) resultSound.PlayError();     // <-- NEW
                 StopRun();
             }
             else RefreshView();
@@ -1202,6 +1215,7 @@ namespace WaifuTron.SIMPLETRON
                 !machine.ProvideInput(v))
             {
                 AppendLine("*** Enter an integer from -9999 to +9999 ***");
+                resultSound.PlayError();                                // <-- NEW
                 txtInput.SelectAll();
                 return;
             }
@@ -1355,6 +1369,7 @@ namespace WaifuTron.SIMPLETRON
                 animTimer.Dispose();
                 popTimer.Dispose();
                 runTimer.Dispose();
+                resultSound.Dispose();                                  // <-- NEW
                 titlePath?.Dispose();
                 backPath?.Dispose();
                 backGlow?.Dispose();
