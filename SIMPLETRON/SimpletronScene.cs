@@ -32,6 +32,11 @@ namespace WaifuTron.SIMPLETRON
         private const float CardWidth = 0.5789f;
         private const float CardHeight = 0.7014f;
         private const float CardRadiusFraction = 0.019f;     // corner radius, fraction of window width
+        // How far the whole card (with everything on it) drifts with the mouse, in pixels at the
+        // window edge. Set both to 0 to make the card stand still. (The card moves in whole
+        // pixels, so a very small number just means fewer, smaller steps.)
+        private const float CardParallaxX = 8f;
+        private const float CardParallaxY = 5f;
         private static readonly Color CardColor = Color.FromArgb(233, 233, 233);
 
         // ---- Inner cards (Program / Memory / Output) ----
@@ -93,6 +98,14 @@ namespace WaifuTron.SIMPLETRON
         private float backReveal;
 
         private PointF parallax;
+        private Point cardShift;                   // the card's current drift, in whole pixels
+
+        // the card (shadow, inner cards, titles) is drawn once into this picture and then just
+        // moved, so the mouse parallax doesn't redraw all the soft shadows every frame
+        private Bitmap? cardCache;
+        private Point cardCacheOrigin, cardCacheShift;
+        private bool cardCacheDirty = true;
+        private const int CardCacheMargin = 16;    // room around the card for its shadow
 
         // images
         private readonly Image? girlImage;
@@ -128,7 +141,7 @@ namespace WaifuTron.SIMPLETRON
 
         private readonly List<Control> ctrls = new List<Control>();
         private PillButton btnSample = null!, btnLoad = null!, btnRun = null!, btnStep = null!, btnReset = null!;
-        private Label lblStatus = null!, lblRegs = null!;
+        private Label lblRegs = null!;
         private HintTextBox txtProgram = null!;     // empty box that only SHOWS the sample as a faint hint
         private TextBox txtConsole = null!, txtInput = null!;
         private MemoryView memView = null!;
@@ -154,7 +167,65 @@ namespace WaifuTron.SIMPLETRON
             {
                 if (value == parallax) return;
                 parallax = value;
+
+                // the card only moves when its whole-pixel position really changes, and then
+                // everything on it is moved in one go (not one control at a time)
+                var target = new Point(
+                    (int)Math.Round(parallax.X * CardParallaxX),
+                    (int)Math.Round(parallax.Y * CardParallaxY));
+                if (target != cardShift)
+                {
+                    int dx = target.X - cardShift.X, dy = target.Y - cardShift.Y;
+                    cardShift = target;
+                    if (mode == Mode.Open) ShiftControls(dx, dy);
+                }
+
                 if (Visible) Invalidate();
+            }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr BeginDeferWindowPos(int nNumWindows);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr DeferWindowPos(IntPtr hWinPosInfo, IntPtr hWnd, IntPtr hWndInsertAfter,
+                                                    int x, int y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool EndDeferWindowPos(IntPtr hWinPosInfo);
+
+        private const uint SWP_NOSIZE = 0x0001, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
+
+        // Slides the buttons, text boxes and memory grid (and the inner card rectangles that are
+        // painted behind them) by the same amount, all at once.
+        private void ShiftControls(int dx, int dy)
+        {
+            progCard.Offset(dx, dy); memCard.Offset(dx, dy);
+            outCard.Offset(dx, dy); pillRect.Offset(dx, dy);
+
+            if (!TryMoveTogether(dx, dy))
+                foreach (Control c in ctrls) c.Location = new Point(c.Left + dx, c.Top + dy);
+        }
+
+        // One batched window move: Windows repaints once instead of once per control
+        private bool TryMoveTogether(int dx, int dy)
+        {
+            try
+            {
+                IntPtr h = BeginDeferWindowPos(ctrls.Count);
+                if (h == IntPtr.Zero) return false;
+
+                foreach (Control c in ctrls)
+                {
+                    h = DeferWindowPos(h, c.Handle, IntPtr.Zero, c.Left + dx, c.Top + dy, 0, 0,
+                                       SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    if (h == IntPtr.Zero) return false;      // nothing was moved: caller falls back
+                }
+                return EndDeferWindowPos(h);
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -439,7 +510,8 @@ namespace WaifuTron.SIMPLETRON
         // Geometry
         // ------------------------------------------------------------------
         private RectangleF CardFull =>
-            new RectangleF(Width * CardLeft, Height * CardTop, Width * CardWidth, Height * CardHeight);
+            new RectangleF(Width * CardLeft + cardShift.X, Height * CardTop + cardShift.Y,
+                           Width * CardWidth, Height * CardHeight);
 
         private PointF BackOffset =>
             new PointF(parallax.X * HomeScene.BarParallaxX[2], parallax.Y * HomeScene.BarParallaxY);
@@ -462,8 +534,8 @@ namespace WaifuTron.SIMPLETRON
             DrawBackBar(g);
             DrawFirstGirl(g);
             DrawSecondGirl(g);
-            DrawCard(g);
-            DrawInnerCards(g);
+            if (showInner && cardReveal >= 0.999f) DrawCardCached(g);
+            else { DrawCard(g); DrawInnerCards(g); }      // while the card is still dropping / leaving
             DrawBackText(g);
             DrawTitle(g);
             home.PaintCoverLayer(g);
@@ -637,6 +709,37 @@ namespace WaifuTron.SIMPLETRON
             g.TextRenderingHint = oldHint;
         }
 
+        // The finished card (shadow + inner cards + titles) as one ready-made picture.
+        // Rebuilt only when the window size or layout changes, otherwise just moved.
+        private void DrawCardCached(Graphics g)
+        {
+            RectangleF full = CardFull;
+            int w = (int)Math.Ceiling(full.Width) + 2 * CardCacheMargin;
+            int h = (int)Math.Ceiling(full.Height) + 2 * CardCacheMargin;
+
+            if (cardCache == null || cardCacheDirty || cardCache.Width != w || cardCache.Height != h)
+            {
+                cardCache?.Dispose();
+                cardCache = new Bitmap(Math.Max(1, w), Math.Max(1, h), PixelFormat.Format32bppPArgb);
+                cardCacheOrigin = new Point((int)Math.Floor(full.X) - CardCacheMargin,
+                                            (int)Math.Floor(full.Y) - CardCacheMargin);
+                cardCacheShift = cardShift;
+
+                using (var gg = Graphics.FromImage(cardCache))
+                {
+                    gg.SmoothingMode = SmoothingMode.AntiAlias;
+                    gg.TranslateTransform(-cardCacheOrigin.X, -cardCacheOrigin.Y);
+                    DrawCard(gg);
+                    DrawInnerCards(gg);
+                }
+                cardCacheDirty = false;
+            }
+
+            g.DrawImageUnscaled(cardCache,
+                cardCacheOrigin.X + (cardShift.X - cardCacheShift.X),
+                cardCacheOrigin.Y + (cardShift.Y - cardCacheShift.Y));
+        }
+
         private void DrawBackBar(Graphics g)
         {
             if (backReveal <= 0.001f) return;
@@ -770,6 +873,7 @@ namespace WaifuTron.SIMPLETRON
         protected override void OnSizeChanged(EventArgs e)
         {
             girlBaked?.Dispose(); girlBaked = null;
+            cardCacheDirty = true;
             if (mode == Mode.Open) LayoutControls();
             base.OnSizeChanged(e);
         }
@@ -787,7 +891,6 @@ namespace WaifuTron.SIMPLETRON
             btnStep = MakeButton("Step", pink, StepOnce);
             btnReset = MakeButton("Reset", pink, ResetAll);
 
-            lblStatus = MakeLabel(ContentAlignment.MiddleRight, CardColor);
             lblRegs = MakeLabel(ContentAlignment.MiddleRight, InnerColor);
 
             // text boxes have no border of their own: they sit inside the inner cards
@@ -896,7 +999,6 @@ namespace WaifuTron.SIMPLETRON
                 buttonFont?.Dispose(); titleFont?.Dispose();
                 buttonFont = newBtn; titleFont = newTitle;
 
-                lblStatus.Font = newUi;
                 lblRegs.Font = newMono;
                 txtProgram.Font = newMono; txtConsole.Font = newMono; txtInput.Font = newMono;
                 uiFont?.Dispose(); monoFont?.Dispose();
@@ -906,13 +1008,11 @@ namespace WaifuTron.SIMPLETRON
             float ix = card.X + pad, iy = card.Y + pad;
             float iw = card.Width - 2 * pad, ih = card.Height - 2 * pad;
 
-            // top strip: pill buttons on the left, status on the right
+            // top strip: the pill buttons
             float sh = px * 2.2f;
             PillButton[] btns = { btnSample, btnLoad, btnRun, btnStep, btnReset };
             float bw = Math.Min(px * 5.8f, (iw * 0.62f - gap * 4f) / 5f);
             for (int i = 0; i < btns.Length; i++) btns[i].Bounds = R(ix + i * (bw + gap), iy, bw, sh);
-            float sx = ix + 5 * (bw + gap);
-            lblStatus.Bounds = R(sx, iy, iw - 5 * (bw + gap), sh);
 
             // body: three inner cards
             float by = iy + sh + gap;
@@ -948,6 +1048,7 @@ namespace WaifuTron.SIMPLETRON
             txtInput.Bounds = R(pillRect.X + px * 0.8f, pillRect.Y + (pillH - th) / 2f,
                                 pillRect.Width - px * 1.6f, th);
 
+            cardCacheDirty = true;
             Invalidate();
         }
 
@@ -966,15 +1067,6 @@ namespace WaifuTron.SIMPLETRON
                 $"ACC {SimpletronMachine.Format(machine.Accumulator)}  IC {machine.InstructionCounter:00}  " +
                 $"IR {SimpletronMachine.Format(machine.InstructionRegister)}  OP {machine.OperationCode:00}  " +
                 $"OPR {machine.Operand:00}";
-
-            switch (machine.Status)
-            {
-                case SimpletronMachine.State.Idle: lblStatus.Text = "IDLE"; break;
-                case SimpletronMachine.State.Ready: lblStatus.Text = running ? "RUNNING" : "READY"; break;
-                case SimpletronMachine.State.WaitingInput: lblStatus.Text = "WAITING FOR INPUT"; break;
-                case SimpletronMachine.State.Halted: lblStatus.Text = "HALTED"; break;
-                case SimpletronMachine.State.Error: lblStatus.Text = "ERROR"; break;
-            }
 
             btnRun.Text = running ? "Stop" : "Run";
             txtInput.ReadOnly = machine.Status != SimpletronMachine.State.WaitingInput;
@@ -1267,6 +1359,7 @@ namespace WaifuTron.SIMPLETRON
                 backPath?.Dispose();
                 backGlow?.Dispose();
                 girlBaked?.Dispose();
+                cardCache?.Dispose();
                 charBuf?.Dispose();
                 girlImage?.Dispose();
                 alphaAttr.Dispose();
