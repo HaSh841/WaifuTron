@@ -34,8 +34,11 @@ namespace WaifuTron.SIMPLETRON
         private const float CardRadiusFraction = 0.019f;     // corner radius, fraction of window width
         private static readonly Color CardColor = Color.FromArgb(233, 233, 233);
 
-        // ---- Card buttons (Sample / Load / Run / Step / Reset) ----
+        // ---- Inner cards (Program / Memory / Output) ----
+        private static readonly Color InnerColor = Color.FromArgb(250, 250, 250);
+        private static readonly Color PillColor = Color.FromArgb(238, 238, 238);   // the input box
         private const float ButtonFontScale = 1.3f;          // script font is thin, so it is drawn bigger
+        private const float TitleFontScale = 1.5f;           // card titles ("Program", "Memory", "Output")
 
         // ---- Back bar (right end runs off the screen, like in the video) ----
         private const float BackLeftFraction = 0.644f;       // where its left end stops
@@ -124,17 +127,22 @@ namespace WaifuTron.SIMPLETRON
         private bool promptShown;
 
         private readonly List<Control> ctrls = new List<Control>();
-        private Button btnSample = null!, btnLoad = null!, btnRun = null!, btnStep = null!, btnReset = null!;
-        private Label lblStatus = null!, lblProg = null!, lblRegs = null!, lblOut = null!;
+        private PillButton btnSample = null!, btnLoad = null!, btnRun = null!, btnStep = null!, btnReset = null!;
+        private Label lblStatus = null!, lblRegs = null!;
         private TextBox txtProgram = null!, txtConsole = null!, txtInput = null!;
         private MemoryView memView = null!;
         private Font? uiFont, monoFont;
         private int fontPx = -1;
 
-        // the script font used by the home bars / Back bar, for the card buttons
+        // inner cards (painted by the scene, under the controls)
+        private bool showInner;
+        private RectangleF progCard, memCard, outCard, pillRect;
+        private float cardPad = 10f;
+
+        // the script font used by the home bars / Back bar, for the buttons and card titles
         private readonly PrivateFontCollection scriptFonts = new PrivateFontCollection();
         private FontFamily? scriptFamily;
-        private Font? buttonFont;
+        private Font? buttonFont, titleFont;
 
         [Browsable(false)]
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -441,7 +449,8 @@ namespace WaifuTron.SIMPLETRON
         private float BackRight => Width + 80f;
 
         // ------------------------------------------------------------------
-        // Painting: background, Back bar, first girl, second girl, card, Back text, title, cover
+        // Painting: background, Back bar, first girl, second girl, card, inner cards,
+        // Back text, title, cover
         // ------------------------------------------------------------------
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -453,6 +462,7 @@ namespace WaifuTron.SIMPLETRON
             DrawFirstGirl(g);
             DrawSecondGirl(g);
             DrawCard(g);
+            DrawInnerCards(g);
             DrawBackText(g);
             DrawTitle(g);
             home.PaintCoverLayer(g);
@@ -579,6 +589,51 @@ namespace WaifuTron.SIMPLETRON
             using GraphicsPath path = RoundedRect(r, rad);
             using var brush = new SolidBrush(CardColor);
             g.FillPath(brush, path);
+        }
+
+        // Program / Memory / Output cards + the input box, sitting on the gray card.
+        // Same look as the big card (rounded, soft shadow), just lighter.
+        private void DrawInnerCards(Graphics g)
+        {
+            if (!showInner) return;
+
+            float rad = Math.Max(8f, Width * CardRadiusFraction * 0.6f);
+            RectangleF[] cards = { progCard, memCard, outCard };
+
+            foreach (RectangleF r in cards)
+            {
+                if (r.Width <= 2f || r.Height <= 2f) continue;
+
+                for (int s = 0; s < 5; s++)
+                {
+                    RectangleF sr = RectangleF.Inflate(r, s, s);
+                    sr.Offset(0, 1.5f);
+                    using GraphicsPath sp = RoundedRect(sr, rad + s);
+                    using var sb = new SolidBrush(Color.FromArgb(7, 0, 0, 0));
+                    g.FillPath(sb, sp);
+                }
+                using GraphicsPath path = RoundedRect(r, rad);
+                using var fill = new SolidBrush(InnerColor);
+                g.FillPath(fill, path);
+            }
+
+            if (pillRect.Width > 2f)
+            {
+                using GraphicsPath pp = RoundedRect(pillRect, pillRect.Height / 2f);
+                using var pb = new SolidBrush(PillColor);
+                g.FillPath(pb, pp);
+            }
+
+            // card titles in the same script font as Back
+            Font tf = titleFont ?? Font;
+            using var tb = new SolidBrush(Color.FromArgb(30, 30, 30));
+            var oldHint = g.TextRenderingHint;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            float ty = cardPad * 0.45f;
+            g.DrawString("Program", tf, tb, progCard.X + cardPad, progCard.Y + ty);
+            g.DrawString("Memory", tf, tb, memCard.X + cardPad, memCard.Y + ty);
+            g.DrawString("Output", tf, tb, outCard.X + cardPad, outCard.Y + ty);
+            g.TextRenderingHint = oldHint;
         }
 
         private void DrawBackBar(Graphics g)
@@ -731,21 +786,18 @@ namespace WaifuTron.SIMPLETRON
             btnStep = MakeButton("Step", pink, StepOnce);
             btnReset = MakeButton("Reset", pink, ResetAll);
 
-            lblStatus = MakeLabel(ContentAlignment.MiddleRight);
-            lblProg = MakeLabel(ContentAlignment.BottomLeft);
-            lblProg.Text = "Program";
-            lblRegs = MakeLabel(ContentAlignment.BottomLeft);
-            lblOut = MakeLabel(ContentAlignment.BottomLeft);
-            lblOut.Text = "Output";
+            lblStatus = MakeLabel(ContentAlignment.MiddleRight, CardColor);
+            lblRegs = MakeLabel(ContentAlignment.MiddleRight, InnerColor);
 
+            // text boxes have no border of their own: they sit inside the inner cards
             txtProgram = new TextBox
             {
                 Multiline = true,
                 AcceptsReturn = true,
                 WordWrap = false,
-                ScrollBars = ScrollBars.Vertical,
-                BackColor = Color.FromArgb(250, 250, 250),
-                BorderStyle = BorderStyle.FixedSingle,
+                ScrollBars = ScrollBars.None,
+                BorderStyle = BorderStyle.None,
+                BackColor = InnerColor,
                 Text = SampleProgram,
                 Visible = false
             };
@@ -758,18 +810,18 @@ namespace WaifuTron.SIMPLETRON
             {
                 Multiline = true,
                 ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical,
-                BackColor = Color.FromArgb(250, 250, 250),
-                BorderStyle = BorderStyle.FixedSingle,
+                ScrollBars = ScrollBars.None,
+                BorderStyle = BorderStyle.None,
+                BackColor = InnerColor,
                 Visible = false
             };
             Controls.Add(txtConsole); ctrls.Add(txtConsole);
 
             txtInput = new TextBox
             {
-                BackColor = Color.FromArgb(250, 250, 250),
-                BorderStyle = BorderStyle.FixedSingle,
-                Enabled = false,
+                ReadOnly = true,
+                BorderStyle = BorderStyle.None,
+                BackColor = PillColor,
                 Visible = false
             };
             txtInput.KeyDown += (s, e) =>
@@ -782,35 +834,21 @@ namespace WaifuTron.SIMPLETRON
             Controls.Add(txtInput); ctrls.Add(txtInput);
         }
 
-        private Button MakeButton(string text, Color color, Action onClick)
+        private PillButton MakeButton(string text, Color color, Action onClick)
         {
-            var b = new Button
-            {
-                Text = text,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                TabStop = false,
-                UseVisualStyleBackColor = false,
-                BackColor = color,
-                ForeColor = Color.Black,
-                Visible = false,
-                UseCompatibleTextRendering = true   // needed so the script font shows on a button
-            };
-            b.FlatAppearance.BorderSize = 0;
-            b.FlatAppearance.MouseOverBackColor = ControlPaint.Dark(color, 0.06f);
-            b.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(color, 0.12f);
+            var b = new PillButton(color, CardColor) { Text = text, Visible = false };
             b.Click += (s, e) => { home.PlayClick(); onClick(); };
             Controls.Add(b); ctrls.Add(b);
             return b;
         }
 
-        private Label MakeLabel(ContentAlignment align)
+        private Label MakeLabel(ContentAlignment align, Color back)
         {
             var l = new Label
             {
                 AutoSize = false,
                 TextAlign = align,
-                BackColor = CardColor,
+                BackColor = back,
                 ForeColor = Color.FromArgb(40, 40, 40),
                 Visible = false
             };
@@ -821,6 +859,8 @@ namespace WaifuTron.SIMPLETRON
         private void ShowControls(bool show)
         {
             foreach (Control c in ctrls) c.Visible = show;
+            showInner = show;
+            Invalidate();
         }
 
         private static Rectangle R(float x, float y, float w, float h) =>
@@ -839,20 +879,21 @@ namespace WaifuTron.SIMPLETRON
                 Font newUi = new Font("Segoe UI", px, FontStyle.Regular, GraphicsUnit.Pixel);
                 Font newMono = new Font("Consolas", px, FontStyle.Regular, GraphicsUnit.Pixel);
 
-                // buttons use the same script font as the Back bar
-                Font newBtn = newUi;
+                // buttons and card titles use the same script font as the Back bar
+                Font newBtn = newUi, newTitle = newUi;
                 if (scriptFamily != null)
                 {
                     FontStyle st = FontStyle.Regular;
                     if (!scriptFamily.IsStyleAvailable(st))
                         st = scriptFamily.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Italic;
                     newBtn = new Font(scriptFamily, px * ButtonFontScale, st, GraphicsUnit.Pixel);
+                    newTitle = new Font(scriptFamily, px * TitleFontScale, st, GraphicsUnit.Pixel);
                 }
-                foreach (Button b in new[] { btnSample, btnLoad, btnRun, btnStep, btnReset }) b.Font = newBtn;
-                buttonFont?.Dispose();
-                buttonFont = newBtn;
+                foreach (PillButton b in new[] { btnSample, btnLoad, btnRun, btnStep, btnReset }) b.Font = newBtn;
+                buttonFont?.Dispose(); titleFont?.Dispose();
+                buttonFont = newBtn; titleFont = newTitle;
 
-                foreach (Label l in new[] { lblStatus, lblProg, lblRegs, lblOut }) l.Font = newUi;
+                lblStatus.Font = newUi;
                 lblRegs.Font = newMono;
                 txtProgram.Font = newMono; txtConsole.Font = newMono; txtInput.Font = newMono;
                 uiFont?.Dispose(); monoFont?.Dispose();
@@ -862,35 +903,49 @@ namespace WaifuTron.SIMPLETRON
             float ix = card.X + pad, iy = card.Y + pad;
             float iw = card.Width - 2 * pad, ih = card.Height - 2 * pad;
 
-            // top strip: buttons on the left, status on the right
-            float sh = px * 2.1f;
-            Button[] btns = { btnSample, btnLoad, btnRun, btnStep, btnReset };
-            float bw = Math.Min(px * 5.2f, (iw * 0.62f - gap * 4f) / 5f);
+            // top strip: pill buttons on the left, status on the right
+            float sh = px * 2.2f;
+            PillButton[] btns = { btnSample, btnLoad, btnRun, btnStep, btnReset };
+            float bw = Math.Min(px * 5.8f, (iw * 0.62f - gap * 4f) / 5f);
             for (int i = 0; i < btns.Length; i++) btns[i].Bounds = R(ix + i * (bw + gap), iy, bw, sh);
             float sx = ix + 5 * (bw + gap);
             lblStatus.Bounds = R(sx, iy, iw - 5 * (bw + gap), sh);
 
-            // body
+            // body: three inner cards
             float by = iy + sh + gap;
             float bh = ih - sh - gap;
-            float cap = px * 1.7f;
+            float cp = Math.Max(8f, px * 0.9f);          // padding inside an inner card
+            cardPad = cp;
+            float titleH = px * 2.1f;                    // title row of an inner card
             float lw = iw * 0.27f;
             float rx = ix + lw + gap;
             float rw = iw - lw - gap;
 
-            lblProg.Bounds = R(ix, by, lw, cap);
-            txtProgram.Bounds = R(ix, by + cap, lw, bh - cap);
+            // Program card (left)
+            progCard = new RectangleF(ix, by, lw, bh);
+            txtProgram.Bounds = R(ix + cp, by + titleH, lw - 2 * cp, bh - titleH - cp);
 
-            lblRegs.Bounds = R(rx, by, rw, cap);
-            float mh = bh * 0.50f;
-            memView.Bounds = R(rx, by + cap, rw, mh);
+            // Memory card (right, top): registers share the title row
+            float memH = bh * 0.56f;
+            memCard = new RectangleF(rx, by, rw, memH);
+            lblRegs.Bounds = R(rx + rw * 0.22f, by + cp * 0.3f, rw * 0.78f - cp, titleH - cp * 0.3f);
+            memView.Bounds = R(rx + cp, by + titleH, rw - 2 * cp, memH - titleH - cp);
 
-            float oy = by + cap + mh + gap;
-            lblOut.Bounds = R(rx, oy, rw, cap);
-            float inH = px * 1.9f;
-            float consH = (by + bh) - (oy + cap) - inH - gap / 2f;
-            txtConsole.Bounds = R(rx, oy + cap, rw, consH);
-            txtInput.Bounds = R(rx, oy + cap + consH + gap / 2f, rw, inH);
+            // Output card (right, bottom): console + rounded input box
+            float oy = by + memH + gap;
+            float outH = bh - memH - gap;
+            outCard = new RectangleF(rx, oy, rw, outH);
+
+            float pillH = px * 2.2f;
+            pillRect = new RectangleF(rx + cp, oy + outH - cp - pillH, rw - 2 * cp, pillH);
+            float consTop = oy + titleH;
+            txtConsole.Bounds = R(rx + cp, consTop, rw - 2 * cp, pillRect.Y - cp * 0.6f - consTop);
+
+            int th = txtInput.PreferredHeight;
+            txtInput.Bounds = R(pillRect.X + px * 0.8f, pillRect.Y + (pillH - th) / 2f,
+                                pillRect.Width - px * 1.6f, th);
+
+            Invalidate();
         }
 
         // ------------------------------------------------------------------
@@ -919,7 +974,7 @@ namespace WaifuTron.SIMPLETRON
             }
 
             btnRun.Text = running ? "Stop" : "Run";
-            txtInput.Enabled = machine.Status == SimpletronMachine.State.WaitingInput;
+            txtInput.ReadOnly = machine.Status != SimpletronMachine.State.WaitingInput;
         }
 
         private static string StripComment(string s)
@@ -1074,7 +1129,65 @@ namespace WaifuTron.SIMPLETRON
         }
 
         // ------------------------------------------------------------------
-        // The 10 x 10 memory grid
+        // Rounded pink pill button (anti-aliased, hover + pressed look, script font)
+        // ------------------------------------------------------------------
+        private sealed class PillButton : Control
+        {
+            private readonly Color fill, hoverFill, downFill, behind;
+            private bool hover, down;
+
+            public PillButton(Color fill, Color behind)
+            {
+                this.fill = fill;
+                this.behind = behind;
+                hoverFill = ControlPaint.Dark(fill, 0.06f);
+                downFill = ControlPaint.Dark(fill, 0.12f);
+
+                SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer |
+                         ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+                SetStyle(ControlStyles.Selectable, false);
+                DoubleBuffered = true;
+                TabStop = false;
+                Cursor = Cursors.Hand;
+                BackColor = behind;
+            }
+
+            protected override void OnTextChanged(EventArgs e)
+            {
+                base.OnTextChanged(e);
+                Invalidate();
+            }
+
+            protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+            protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+            protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.Clear(behind);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+
+                var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+                using (GraphicsPath p = RoundedRect(r, r.Height / 2f))
+                using (var b = new SolidBrush(down ? downFill : hover ? hoverFill : fill))
+                    g.FillPath(b, p);
+
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                using var fmt = new StringFormat
+                {
+                    Alignment = StringAlignment.Center,
+                    LineAlignment = StringAlignment.Center,
+                    FormatFlags = StringFormatFlags.NoWrap
+                };
+                var tr = new RectangleF(0, down ? 1f : 0f, Width, Height);
+                g.DrawString(Text, Font, Brushes.Black, tr, fmt);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // The 10 x 10 memory grid (no grid lines: striped rows, pink "next instruction" pill)
         // ------------------------------------------------------------------
         private sealed class MemoryView : Control
         {
@@ -1089,23 +1202,24 @@ namespace WaifuTron.SIMPLETRON
                          ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
                 SetStyle(ControlStyles.Selectable, false);
                 DoubleBuffered = true;
-                BackColor = Color.FromArgb(250, 250, 250);
+                BackColor = InnerColor;
             }
 
             protected override void OnPaint(PaintEventArgs e)
             {
                 Graphics g = e.Graphics;
                 g.Clear(BackColor);
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
                 float cw = Width / 11f, ch = Height / 11f;
                 float em = Math.Max(7f, Math.Min((cw - 3f) / 2.95f, ch * 0.78f));
                 using var font = new Font("Consolas", em, FontStyle.Regular, GraphicsUnit.Pixel);
-                using var head = new SolidBrush(Color.FromArgb(120, 120, 120));
+                using var head = new SolidBrush(Color.FromArgb(130, 130, 130));
                 using var dark = new SolidBrush(Color.Black);
-                using var faint = new SolidBrush(Color.FromArgb(165, 165, 165));
+                using var faint = new SolidBrush(Color.FromArgb(170, 170, 170));
                 using var hi = new SolidBrush(accent);
-                using var grid = new Pen(Color.FromArgb(225, 225, 225));
+                using var stripe = new SolidBrush(Color.FromArgb(244, 244, 244));
                 using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
 
                 for (int c = 0; c < 10; c++)
@@ -1113,14 +1227,24 @@ namespace WaifuTron.SIMPLETRON
 
                 for (int r = 0; r < 10; r++)
                 {
+                    if (r % 2 == 1)
+                    {
+                        using GraphicsPath sp = RoundedRect(new RectangleF(0, (r + 1) * ch + 1, Width, ch - 2), 6f);
+                        g.FillPath(stripe, sp);
+                    }
+
                     g.DrawString((r * 10).ToString("00"), font, head, new RectangleF(0, (r + 1) * ch, cw, ch), fmt);
+
                     for (int c = 0; c < 10; c++)
                     {
                         int addr = r * 10 + c;
                         var cell = new RectangleF((c + 1) * cw, (r + 1) * ch, cw, ch);
                         bool next = machine.Status != SimpletronMachine.State.Idle && addr == machine.InstructionCounter;
-                        if (next) g.FillRectangle(hi, cell);
-                        g.DrawRectangle(grid, cell.X, cell.Y, cell.Width, cell.Height);
+                        if (next)
+                        {
+                            using GraphicsPath hp = RoundedRect(RectangleF.Inflate(cell, -2f, -1f), Math.Min(ch / 2f, 8f));
+                            g.FillPath(hi, hp);
+                        }
 
                         int w = machine.Memory[addr];
                         g.DrawString(SimpletronMachine.Format(w), font, w == 0 && !next ? faint : dark, cell, fmt);
@@ -1146,6 +1270,7 @@ namespace WaifuTron.SIMPLETRON
                 uiFont?.Dispose();
                 monoFont?.Dispose();
                 buttonFont?.Dispose();
+                titleFont?.Dispose();
                 scriptFonts.Dispose();
             }
             base.Dispose(disposing);
