@@ -3,6 +3,7 @@ using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
 using WaifuTron.MENU;
+using WaifuTron.SIMPLETRON;
 
 namespace WaifuTron.HOME
 {
@@ -17,6 +18,7 @@ namespace WaifuTron.HOME
         private ParallaxController? parallax;
         private HomeScene? scene;          // the home screen
         private MenuScene? menu;           // the Menu-Settings page (see the MENU folder)
+        private SimpletronScene? simpletron;   // the Simpletron page (see the SIMPLETRON folder)
         private PointF lastParallax;       // mouse parallax before the Parallax setting is applied
 
         public HomeForm()
@@ -46,6 +48,12 @@ namespace WaifuTron.HOME
             // ---- Menu-Settings page (lives in the MENU folder, same window, starts hidden) ----
             menu = new MenuScene(scene, homeRowCount: 3) { Dock = DockStyle.Fill, Visible = false };
             Controls.Add(menu);
+
+            // ---- Simpletron page (SIMPLETRON folder, same window, starts hidden) ----
+            string girl2Path = Path.Combine(AppContext.BaseDirectory, "RESOURCES", "wife8.png");
+            simpletron = new SimpletronScene(scene, homeRowCount: 3, girl2Path) { Dock = DockStyle.Fill, Visible = false };
+            Controls.Add(simpletron);
+
             KeyPreview = true;                                  // so Esc can go back from the menu
 
             AppSettings.Changed += ApplySettings;
@@ -72,11 +80,12 @@ namespace WaifuTron.HOME
             var p = new PointF(lastParallax.X * k, lastParallax.Y * k);
             if (scene != null) scene.Parallax = p;
             if (menu != null) menu.Parallax = p;
+            if (simpletron != null) simpletron.Parallax = p;
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Escape) menu?.GoBack();
+            if (e.KeyCode == Keys.Escape) { menu?.GoBack(); simpletron?.GoBack(); }
             base.OnKeyDown(e);
         }
 
@@ -89,8 +98,8 @@ namespace WaifuTron.HOME
 
         private void StartAction()
         {
-            // TODO: start the game / open next form
-            MessageBox.Show("Start clicked!");
+            // Plays the sample animation and opens the Simpletron page (SIMPLETRON\SimpletronScene.cs)
+            simpletron?.Open();
         }
 
         private void MenuAction()
