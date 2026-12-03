@@ -29,6 +29,7 @@ namespace WaifuTron.HOME
             MinimumSize = new Size(960, 540);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.Black;   // black behind the scene so there is no white flash at startup
+            this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
             // ---- The scene: bars + character + menu text ----
             // Put your image in the RESOURCES folder and set its
