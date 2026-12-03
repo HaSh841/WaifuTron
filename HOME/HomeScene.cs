@@ -95,6 +95,17 @@ namespace WaifuTron.HOME
         internal const int IntroHoldMs = 300;             // stays fully black for this long
         internal const int IntroFadeMs = 1800;            // then fades in over this long
 
+        // ---- Bar slide-in (bars come out from behind the character, then stop in place) ----
+        internal const int BarIntroDelayMs = 1400;        // wait this long after start before the first bar moves
+        internal const int BarIntroMs = 800;              // how long each bar takes to slide out
+        internal const int BarIntroStaggerMs = 180;       // delay between one bar and the next
+
+        // ---- Bar slide-out on exit (bars go back behind the character, then the screen fades) ----
+        internal const int BarOutroMs = 600;              // how long each bar takes to slide away
+        internal const int BarOutroStaggerMs = 120;       // delay between one bar and the next (last bar goes first)
+        internal static int BarOutroTotalMs => BarOutroMs + 2 * BarOutroStaggerMs;
+        private readonly float[] outroStartReveal = { 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f };
+
         // ---- Music ----
         // Background music from RESOURCES\BGM. It fades in together with the screen.
         // 0-1: how loud the music gets at its loudest (the click sound is always full volume,
@@ -249,6 +260,7 @@ namespace WaifuTron.HOME
             bgTimer.Start();
 
             introStart = clock.ElapsedMilliseconds;   // start the black -> screen fade
+            for (int k = 0; k < BarReveal.Length; k++) BarReveal[k] = 0f;   // bars start hidden behind the character
             introTimer.Start();
             bgm.Start();                              // music starts silent, fades in with the screen
 
@@ -711,7 +723,7 @@ namespace WaifuTron.HOME
                 // stacked, soft, wide strokes around the letters (widest first)
                 for (int k = 6; k >= 1; k--)
                 {
-                    using var pen = new Pen(Color.FromArgb(22, 0, 0, 0), k * 2)
+                    using var pen = new Pen(Color.FromArgb(38, 0, 0, 0), k * 2)
                     {
                         LineJoin = LineJoin.Round
                     };
@@ -719,6 +731,21 @@ namespace WaifuTron.HOME
                 }
             }
             item.Glow = bmp;
+        }
+
+        // The area the pink bar currently covers (same maths as DrawBar, so it follows
+        // the parallax drift and the slide-in animation).
+        private RectangleF GetBarRect(int i)
+        {
+            float reveal = RevealOf(i);
+            if (reveal <= 0.001f) return RectangleF.Empty;
+            PointF off = BarOffset(i);
+            float top = BarTop(i) + off.Y;
+            float x0 = BarLeft(i) + off.X;
+            float x1 = PanelLeft + Param(BarEnd, i) + off.X;
+            x0 = x1 - (x1 - x0) * reveal;
+            if (x1 - x0 < 2f) return RectangleF.Empty;
+            return new RectangleF(x0, top, x1 - x0, BarHeight);
         }
 
         private RectangleF GetTextRect(int i)
@@ -769,7 +796,9 @@ namespace WaifuTron.HOME
         {
             if (outroActive)
             {
-                float p = (clock.ElapsedMilliseconds - outroStart) / (float)OutroFadeMs;
+                // first the bars slide away, then everything (girl included) fades to black
+                float p = (clock.ElapsedMilliseconds - outroStart - BarOutroTotalMs) / (float)OutroFadeMs;
+                p = Math.Max(0f, p);
                 return (int)Math.Round(255f * Smooth(p));
             }
             return IntroCoverAlpha();
@@ -792,7 +821,8 @@ namespace WaifuTron.HOME
 
             introDone = true;
             introTimer.Stop();
-            bgTimer.Stop();                       // no new background pictures while leaving
+            for (int k = 0; k < BarReveal.Length; k++) outroStartReveal[k] = BarReveal[k];
+            bgTimer.Stop();                   // no new background pictures while leaving
 
             hoverIndex = -1;
             Cursor = Cursors.Default;
@@ -802,7 +832,20 @@ namespace WaifuTron.HOME
         private void OutroTimer_Tick(object? sender, EventArgs e)
         {
             long now = clock.ElapsedMilliseconds;
-            float p = (now - outroStart) / (float)OutroFadeMs;
+
+            // bars slide back behind the character, last bar first; their text fades with them
+            long since = now - outroStart;
+            int n = Math.Max(1, items.Count);
+            for (int k = 0; k < BarReveal.Length; k++)
+            {
+                int order = k < n ? (n - 1 - k) : 0;
+                float bp = (since - order * BarOutroStaggerMs) / (float)BarOutroMs;
+                bp = Math.Max(0f, Math.Min(1f, bp));
+                BarReveal[k] = outroStartReveal[k] * (1f - Smooth(bp));
+            }
+
+            float p = (since - BarOutroTotalMs) / (float)OutroFadeMs;
+            p = Math.Max(0f, p);
 
             bgm.SetFade(1f - Smooth(p));          // same curve as the screen, so they stay in sync
             Invalidate();
@@ -810,7 +853,7 @@ namespace WaifuTron.HOME
             if (p < 1f) return;
 
             // fully black and silent now: give the click sound time to finish (but not forever)
-            long waited = now - outroStart - OutroFadeMs;
+            long waited = since - BarOutroTotalMs - OutroFadeMs;
             if (clickSound.IsPlaying() && waited < OutroMaxWaitMs) return;
 
             outroTimer.Stop();
@@ -826,8 +869,20 @@ namespace WaifuTron.HOME
             int cover = IntroCoverAlpha();
             bgm.SetFade(1f - cover / 255f);   // same curve as the screen fade, so they stay in sync
 
-            if (cover == 0)
+            // bars slide out from behind the character, one after another
+            long since = clock.ElapsedMilliseconds - introStart - BarIntroDelayMs;
+            bool barsDone = true;
+            for (int k = 0; k < BarReveal.Length; k++)
             {
+                float p = (since - k * BarIntroStaggerMs) / (float)BarIntroMs;
+                p = Math.Max(0f, Math.Min(1f, p));
+                BarReveal[k] = Smooth(p);
+                if (p < 1f && k < Math.Max(1, items.Count)) barsDone = false;
+            }
+
+            if (cover == 0 && barsDone)
+            {
+                for (int k = 0; k < BarReveal.Length; k++) BarReveal[k] = 1f;
                 introDone = true;
                 introTimer.Stop();
             }
@@ -1014,8 +1069,9 @@ namespace WaifuTron.HOME
             int found = -1;
             for (int i = 0; i < items.Count; i++)
             {
+                // hovering the text OR anywhere on its pink bar counts
                 RectangleF r = RectangleF.Inflate(GetTextRect(i), 8, 4);
-                if (r.Contains(p)) { found = i; break; }
+                if (r.Contains(p) || GetBarRect(i).Contains(p)) { found = i; break; }
             }
 
             if (found != hoverIndex)
