@@ -904,7 +904,7 @@ namespace WaifuTron.SIMPLETRON
                 Multiline = true,
                 AcceptsReturn = true,
                 WordWrap = false,
-                ScrollBars = ScrollBars.None,
+                ScrollBars = ScrollBars.Both,
                 BorderStyle = BorderStyle.None,
                 BackColor = InnerColor,
                 Hint = SampleProgram,
@@ -919,7 +919,7 @@ namespace WaifuTron.SIMPLETRON
             {
                 Multiline = true,
                 ReadOnly = true,
-                ScrollBars = ScrollBars.None,
+                ScrollBars = ScrollBars.Vertical,
                 BorderStyle = BorderStyle.None,
                 BackColor = InnerColor,
                 Visible = false
