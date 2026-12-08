@@ -1,36 +1,29 @@
 ﻿using System;
 using System.IO;
-using System.Runtime.InteropServices;
-using System.Text;
+using WaifuTron.HOME;
 using WaifuTron.MENU;
 
 namespace WaifuTron.SIMPLETRON
 {
     // Plays one voice line when a Simpletron program FAILS and another when it RUNS successfully.
     //
-    // Put two files in RESOURCES\CLICK_SFX\SIMPLETRON (.wav or .mp3):
-    //     error_sfx.wav     -> syntax error / bad input / runtime error (divide by zero, overflow, ...)
+    // Put two files in RESOURCES\SIMPLETRON_SFX (.wav or .mp3):
+    //     error_sfx.wav     -> syntax error / bad input / runtime error
     //     success_sfx.wav   -> the program reached HALT (43) normally
-    // Uses the built-in Windows media player (winmm), same as HOME\ClickSound.cs.
-    // The volume follows the SFx slider of the MENU page.
+    // The volume follows the SFX slider of the MENU page.
     internal sealed class ResultSound : IDisposable
     {
-        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
-        private static extern int mciSendString(string command, StringBuilder? returnString,
-                                                int returnLength, IntPtr callback);
-
-        private const string ErrorAlias = "waifuresulterr";
-        private const string SuccessAlias = "waifuresultok";
-
-        private bool hasError, hasSuccess;
+        private readonly OneShotPlayer player = new OneShotPlayer();
+        private string? errorFile;
+        private string? successFile;
 
         public ResultSound(string folder)
         {
             try
             {
                 if (!Directory.Exists(folder)) return;
-                hasError = Open(folder, "error_sfx", ErrorAlias);
-                hasSuccess = Open(folder, "success_sfx", SuccessAlias);
+                errorFile = Find(folder, "error_sfx");
+                successFile = Find(folder, "success_sfx");
             }
             catch
             {
@@ -38,44 +31,25 @@ namespace WaifuTron.SIMPLETRON
             }
         }
 
-        // opens "<name>.wav" or "<name>.mp3" from the folder once, so playing it later is instant
-        private static bool Open(string folder, string name, string alias)
+        private static string? Find(string folder, string name)
         {
             foreach (string ext in new[] { ".wav", ".mp3" })
             {
                 string file = Path.Combine(folder, name + ext);
-                if (!File.Exists(file)) continue;
-
-                string type = ext == ".wav" ? "waveaudio" : "mpegvideo";
-                if (mciSendString($"open \"{file}\" type {type} alias {alias}", null, 0, IntPtr.Zero) == 0)
-                    return true;
+                if (File.Exists(file)) return file;
             }
-            return false;
+            return null;
         }
 
-        public void PlayError() { if (hasError) Play(ErrorAlias); }
-        public void PlaySuccess() { if (hasSuccess) Play(SuccessAlias); }
+        public void PlayError() { if (errorFile != null) Play(errorFile); }
+        public void PlaySuccess() { if (successFile != null) Play(successFile); }
 
-        private static void Play(string alias)
+        private void Play(string file)
         {
-            try
-            {
-                int volume = (int)Math.Round(10f * Math.Max(0, Math.Min(100, AppSettings.Sfx)));  // 0..1000
-                mciSendString($"setaudio {alias} volume to {volume}", null, 0, IntPtr.Zero);
-                mciSendString($"play {alias} from 0", null, 0, IntPtr.Zero);   // restarts if already playing
-            }
-            catch { /* ignore */ }
+            float volume = Loudness.FromSlider(AppSettings.Sfx / 100f);   // slider 0-100 -> loudness
+            player.Play(file, volume);
         }
 
-        public void Dispose()
-        {
-            try
-            {
-                if (hasError) mciSendString($"close {ErrorAlias}", null, 0, IntPtr.Zero);
-                if (hasSuccess) mciSendString($"close {SuccessAlias}", null, 0, IntPtr.Zero);
-            }
-            catch { /* ignore */ }
-            hasError = hasSuccess = false;
-        }
+        public void Dispose() => player.Dispose();
     }
 }
