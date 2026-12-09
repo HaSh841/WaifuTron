@@ -1,4 +1,9 @@
-﻿using System;
+﻿// ============================================================
+//  WaifuTron
+//  Bere, John Benedict S.
+//  Diamante, John Mark Y.
+// ============================================================
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;

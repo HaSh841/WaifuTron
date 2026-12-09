@@ -1,4 +1,9 @@
-﻿using System;
+﻿// ============================================================
+//  WaifuTron
+//  Bere, John Benedict S.
+//  Diamante, John Mark Y.
+// ============================================================
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -19,7 +24,7 @@ namespace WaifuTron.HOME
     //   3. the character, drawn in front of the bars, fading in from the left (feather)
     //      so the bars appear to fade out as they go behind her
     //   4. the menu text sitting on the bars, and the "WaifuTron" title top-left
-    //      (menu and title use the same script font)
+    //      (menu and title use the same script font), with the credits (names) under the title
     // Everything reacts to the mouse through ParallaxController (see Parallax.cs).
     //
     // Performance: the character's feather is baked into her picture once, the text outlines
@@ -83,6 +88,14 @@ namespace WaifuTron.HOME
         internal const float TitleTop = 0.05f;
         internal const float TitleParallaxX = 16f;        // pixels it drifts at the window edge
         internal const float TitleParallaxY = 10f;
+
+        // ---- Credits (shown under the title) ----
+        internal static readonly string[] CreditLines =
+            { "Bere, John Benedict S.", "Diamante, John Mark Y." };
+        internal const string CreditFontName = "Segoe UI"; // font of the names (not the script font)
+        internal const float CreditSize = 14f;            // points
+        internal const float CreditGap = 12f;             // space between the title and the first name
+        internal const float CreditLineGap = 4f;          // space between the two names
 
         // ---- Background pictures ----
         // Pictures are taken from RESOURCES\BACKGROUNDS (png / jpg / bmp / gif). One fills the
@@ -148,6 +161,10 @@ namespace WaifuTron.HOME
         private GraphicsPath? titlePath;
         private RectangleF titleBounds;
         private int titleDpi = -1;
+
+        // credits (names under the title), built together with the title
+        private GraphicsPath[]? creditPaths;
+        private RectangleF[]? creditBounds;
 
         private readonly Image? image;
         private readonly Color barColor;
@@ -286,9 +303,10 @@ namespace WaifuTron.HOME
             EnsureTitle();
             if (titlePath != null)
             {
+                // taller than the title alone, so the names under it are repainted too
                 Invalidate(new Rectangle(
                     (int)(Width * TitleLeft) - 40, (int)(Height * TitleTop) - 40,
-                    (int)titleBounds.Width + 80, (int)titleBounds.Height + 80));
+                    (int)titleBounds.Width + 80, (int)titleBounds.Height + 160));
             }
 
             if (items.Count > 0)
@@ -630,7 +648,29 @@ namespace WaifuTron.HOME
             return path;
         }
 
-        // Builds (once) the outline of the title
+        // Credit names use a plain UI font (Segoe UI), not the script font.
+        // If Segoe UI isn't installed it falls back to a generic sans-serif font.
+        private static GraphicsPath BuildCreditPath(string text, float emSize, RectangleF rect, StringFormat format)
+        {
+            var path = new GraphicsPath();
+            FontFamily family;
+            bool owns = true;
+            try { family = new FontFamily(CreditFontName); }
+            catch { family = new FontFamily(GenericFontFamilies.SansSerif); }
+
+            try
+            {
+                FontStyle style = family.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular : FontStyle.Bold;
+                path.AddString(text, family, (int)style, emSize, rect, format);
+            }
+            finally
+            {
+                if (owns) family.Dispose();
+            }
+            return path;
+        }
+
+        // Builds (once) the outline of the title and of the credit names under it
         private void EnsureTitle()
         {
             int dpi = DeviceDpi;
@@ -644,6 +684,24 @@ namespace WaifuTron.HOME
             titlePath = path;
             titleBounds = path.GetBounds();
             titleDpi = dpi;
+
+            // credits (names), built at the same time
+            if (creditPaths != null) foreach (var p in creditPaths) p.Dispose();
+            float creditEm = CreditSize * dpi / 72f;
+            creditPaths = new GraphicsPath[CreditLines.Length];
+            creditBounds = new RectangleF[CreditLines.Length];
+            for (int i = 0; i < CreditLines.Length; i++)
+            {
+                GraphicsPath cp = BuildCreditPath(CreditLines[i], creditEm, new RectangleF(0, 0, 4000f, 1000f), format);
+                RectangleF cb = cp.GetBounds();
+                using (var m = new Matrix())
+                {
+                    m.Translate(-cb.X, -cb.Y);          // ink's top-left corner at (0,0)
+                    cp.Transform(m);
+                }
+                creditPaths[i] = cp;
+                creditBounds[i] = cp.GetBounds();
+            }
         }
 
         private void DrawTitle(Graphics g)
@@ -653,20 +711,33 @@ namespace WaifuTron.HOME
             if (titlePath == null) return;
 
             // place the visible ink's top-left corner at (TitleLeft, TitleTop), plus the parallax drift
-            float x = Width * TitleLeft + parallax.X * TitleParallaxX - titleBounds.X;
-            float y = Height * TitleTop + parallax.Y * TitleParallaxY - titleBounds.Y;
+            float inkLeft = Width * TitleLeft + parallax.X * TitleParallaxX;
+            float inkTop = Height * TitleTop + parallax.Y * TitleParallaxY;
+            int alpha = (int)Math.Round(255f * Math.Min(1f, TitleAlpha));
 
             var state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.TranslateTransform(x, y);
-            if (TitleAlpha >= 0.999f) g.FillPath(Brushes.Black, titlePath);
-            else
-            {
-                using var fade = new SolidBrush(Color.FromArgb((int)Math.Round(255f * TitleAlpha), 0, 0, 0));   // MENU HOOK
-                g.FillPath(fade, titlePath);
-            }
+            using var brush = new SolidBrush(Color.FromArgb(alpha, 0, 0, 0));   // MENU HOOK
+
+            // title
+            g.TranslateTransform(inkLeft - titleBounds.X, inkTop - titleBounds.Y);
+            g.FillPath(brush, titlePath);
             g.Restore(state);
+
+            // names, stacked under the title (they fade and drift together with it)
+            if (creditPaths == null || creditBounds == null) return;
+            float cy = inkTop + titleBounds.Height + CreditGap;
+            for (int i = 0; i < creditPaths.Length; i++)
+            {
+                var st = g.Save();
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.TranslateTransform(inkLeft, cy);
+                g.FillPath(brush, creditPaths[i]);
+                g.Restore(st);
+                cy += creditBounds[i].Height + CreditLineGap;
+            }
         }
 
         // Builds (once) the outline of the text at the current size.
@@ -1208,6 +1279,7 @@ namespace WaifuTron.HOME
                 cache?.Dispose();
                 wrap.Dispose();
                 titlePath?.Dispose();
+                if (creditPaths != null) foreach (var p in creditPaths) p.Dispose();
                 fontFamily.Dispose();
                 foreach (var item in items) item.Reset();
             }
